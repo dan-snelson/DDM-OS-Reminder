@@ -20,7 +20,7 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # Script Version
-scriptVersion="5.4.0b1"
+scriptVersion="5.4.0b2"
 
 # Client-side Log
 scriptLog="/var/log/org.churchofjesuschrist.log"
@@ -4489,9 +4489,39 @@ installedOSvsDDMenforcedOS() {
                 else
                     fallbackDeclarationEpoch="$(epochFromISO8601Timestamp "${fallbackDeclarationDeadline}")"
                     declaredDeadlineEpoch="$(epochFromISO8601Timestamp "${ddmEnforcedInstallDate}")"
-                    if ! { is-at-least "${fallbackDeclarationVersion}" "${ddmVersionString}" && is-at-least "${ddmVersionString}" "${fallbackDeclarationVersion}"; } \
-                        || [[ -n "${declaredDeadlineEpoch}" && "${fallbackDeclarationEpoch}" != "${declaredDeadlineEpoch}" ]]; then
-                        warning "DDM Emergency Fallback is stale: macOS ${fallbackDeclarationVersion} by ${fallbackDeclarationDeadline} vs DDM-enforced macOS ${ddmVersionString} by ${ddmEnforcedInstallDate}; the DDM declaration takes precedence, but this fallback would be used if DDM resolution later fails."
+                    local staleFallbackDetails=()
+                    if ! { is-at-least "${fallbackDeclarationVersion}" "${ddmVersionString}" && is-at-least "${ddmVersionString}" "${fallbackDeclarationVersion}"; }; then
+                        staleFallbackDetails+=( "version differs" )
+                    fi
+                    if [[ -n "${declaredDeadlineEpoch}" && -z "${fallbackDeclarationEpoch}" ]]; then
+                        staleFallbackDetails+=( "deadline differs" )
+                    elif [[ -n "${declaredDeadlineEpoch}" && "${fallbackDeclarationEpoch}" != "${declaredDeadlineEpoch}" ]]; then
+                        # Spell out the gap; a lone trailing 'Z' is easy to miss when both timestamps print alike
+                        local deadlineGapSeconds=$(( fallbackDeclarationEpoch - declaredDeadlineEpoch ))
+                        local deadlineGapDirection="later"
+                        (( deadlineGapSeconds < 0 )) && { deadlineGapDirection="earlier"; deadlineGapSeconds=$(( -deadlineGapSeconds )); }
+                        local deadlineGapDays=$(( deadlineGapSeconds / 86400 ))
+                        local deadlineGapHours=$(( deadlineGapSeconds % 86400 / 3600 ))
+                        local deadlineGapMinutes=$(( deadlineGapSeconds % 3600 / 60 ))
+                        local deadlineGap=""
+                        (( deadlineGapDays > 0 )) && deadlineGap+="${deadlineGapDays}d "
+                        (( deadlineGapHours > 0 )) && deadlineGap+="${deadlineGapHours}h "
+                        (( deadlineGapMinutes > 0 )) && deadlineGap+="${deadlineGapMinutes}m "
+                        deadlineGap="${deadlineGap% }"
+                        [[ -z "${deadlineGap}" ]] && deadlineGap="${deadlineGapSeconds}s"
+                        local deadlineGapDetail="deadline differs by ${deadlineGap}, fallback ${deadlineGapDirection}"
+                        if [[ "${fallbackDeclarationDeadline}" =~ '(Z|[+-][0-9]{2}:?[0-9]{2})$' ]] \
+                            && ! [[ "${ddmEnforcedInstallDate}" =~ '(Z|[+-][0-9]{2}:?[0-9]{2})$' ]]; then
+                            if [[ "${fallbackDeclarationDeadline}" == *Z ]]; then
+                                deadlineGapDetail+=": UTC 'Z' vs device-local"
+                            else
+                                deadlineGapDetail+=": fixed offset vs device-local"
+                            fi
+                        fi
+                        staleFallbackDetails+=( "${deadlineGapDetail}" )
+                    fi
+                    if (( ${#staleFallbackDetails} > 0 )); then
+                        warning "DDM Emergency Fallback is stale: macOS ${fallbackDeclarationVersion} by ${fallbackDeclarationDeadline} vs DDM-enforced macOS ${ddmVersionString} by ${ddmEnforcedInstallDate} (${(j:; :)staleFallbackDetails}); the DDM declaration takes precedence, but this fallback would be used if DDM resolution later fails."
                         notice "Next step: update Parameters 5 and 6 to match the DDM declaration (a Parameter 6 without a timezone is each Mac's local time, like EnforcedInstallDate), or leave both blank to remove the fallback."
                     else
                         notice "DDM-enforced update found in install.log takes precedence over configured DDM Emergency Fallback."

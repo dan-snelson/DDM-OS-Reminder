@@ -143,10 +143,22 @@ function testResolvedFallbackStaleness() {
         loadRuntimeFunctions || exit 0
         makeFallbackPlist "${dorFallbackDeclarationPlistPath}" "26.3" "${fallbackFutureDeadline}"
         runDecisionWithResolverStatus "resolved" "26.1" "2027-01-15T10:00:00"
-        assertContains "stale fallback WARNING" "[WARNING]         DDM Emergency Fallback is stale: macOS 26.3 by ${fallbackFutureDeadline} vs DDM-enforced macOS 26.1 by 2027-01-15T10:00:00;" "${scriptLog}"
+        assertContains "stale fallback WARNING" "[WARNING]         DDM Emergency Fallback is stale: macOS 26.3 by ${fallbackFutureDeadline} vs DDM-enforced macOS 26.1 by 2027-01-15T10:00:00 (version differs; deadline differs by 45d 7h, fallback later);" "${scriptLog}"
         assertContains "stale fallback Next step" "Next step: update Parameters 5 and 6 to match the DDM declaration" "${scriptLog}"
         assertNotContains "confirmed DDM still wins" "Using DDM Emergency Fallback" "${scriptLog}"
         assertEquals "resolver outcome unchanged" "Up-to-date" "${versionComparisonResult}"
+    )
+    (
+        loadRuntimeFunctions || exit 0
+        makeFallbackPlist "${dorFallbackDeclarationPlistPath}" "26.1" "2027-01-15T10:00:00Z"
+        runDecisionWithResolverStatus "resolved" "26.1" "2027-01-15T10:00:00"
+        assertContains "UTC 'Z' fallback names the gap" "[WARNING]         DDM Emergency Fallback is stale: macOS 26.1 by 2027-01-15T10:00:00Z vs DDM-enforced macOS 26.1 by 2027-01-15T10:00:00 (deadline differs by 5h, fallback earlier: UTC 'Z' vs device-local);" "${scriptLog}"
+    )
+    (
+        loadRuntimeFunctions || exit 0
+        makeFallbackPlist "${dorFallbackDeclarationPlistPath}" "26.1" "2027-01-15T10:00:00-07:00"
+        runDecisionWithResolverStatus "resolved" "26.1" "2027-01-15T10:00:00"
+        assertContains "offset fallback names the gap" "(deadline differs by 2h, fallback later: fixed offset vs device-local);" "${scriptLog}"
     )
     (
         loadRuntimeFunctions || exit 0

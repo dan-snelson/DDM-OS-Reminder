@@ -2,7 +2,7 @@
 
 # DDM OS Reminder (5.4.0)
 
-> More racing stripes for Mac Admins' favorite "set-it-and-forget-it" macOS update reminder: reminders now **react to DDM declaration changes** between scheduled slots, DDM Emergency Fallback accepts **device-local deadlines**, and **login-safe preference reads** keep managed settings intact
+> More racing stripes for Mac Admins' favorite "set-it-and-forget-it" macOS update reminder: a new or moved DDM deadline **no longer waits for the next scheduled slot**, an old reminder interaction **no longer hides a new declaration** andDDM Emergency Fallback accepts **device-local deadlines**
 
 <img src="images/after.jpg" alt="Mac Admins’ new favorite for “set-it-and-forget-it” end-user messaging of Apple’s Declarative Device Management-enforced macOS update deadlines" width="800"/>
 

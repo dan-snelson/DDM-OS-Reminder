@@ -1154,16 +1154,31 @@ function fileOwnerMode() {
     /usr/bin/stat -f '%Su:%Sg %Lp' "${1}" 2>/dev/null
 }
 
+function testRuntimeActive() {
+    local recordedPid="$(head -n 1 "${testPidFile}" 2>/dev/null | tr -d '[:space:]')"
+    local processList=""
+
+    if [[ "${recordedPid}" =~ ^[0-9]+$ ]] && ps -p "${recordedPid}" -o command= 2>/dev/null | grep -qF "${testDorScript}"; then
+        return 0
+    fi
+    # A starter-launched dor.zsh runs briefly before it writes dor.pid; capture ps first so grep never matches itself
+    processList="$(ps -axo command= 2>/dev/null)"
+    [[ "${processList}" == *"${testDorScript}"* ]]
+}
+
 # Wait (up to 90 s) until no deployed dor.zsh run is active, so scenarios do not overlap
+# Idle means no live runtime on three checks over 1 second, because the starter logs its launch line just before it launches dor.zsh
 function waitForIdleRuntime() {
     local waited=0
-    local recordedPid=""
+    local idleChecks=0
 
     integrationPaths
     while (( waited < 180 )); do
-        recordedPid="$(head -n 1 "${testPidFile}" 2>/dev/null | tr -d '[:space:]')"
-        if [[ ! "${recordedPid}" =~ ^[0-9]+$ ]] || ! ps -p "${recordedPid}" -o command= 2>/dev/null | grep -qF "${testDorScript}"; then
-            return 0
+        if testRuntimeActive; then
+            idleChecks=0
+        else
+            (( idleChecks++ ))
+            (( idleChecks >= 3 )) && return 0
         fi
         sleep 0.5
         (( waited++ ))

@@ -25,7 +25,7 @@ function requireFixtureRun() {
     fi
 
     # Keep the live heartbeat out of the way and start each scenario without a fallback plist
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     setStateKey "${testStatePlist}" NextScheduledReminder "FALSE"
     rm -f "${testFallbackPlist}"
     installedVersionForTest="$(sw_vers -productVersion)"

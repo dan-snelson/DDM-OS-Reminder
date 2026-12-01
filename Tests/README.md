@@ -135,6 +135,8 @@ The tests do not run whole scripts. `lib/testHelpers.zsh` copies what it needs i
 
 `--integration` changes system state under the throwaway RDNN `com.example.dortest` only.
 
+The integration tier runs in the Mac's own time zone (`TZ` is unset), because the live LaunchDaemon parses zone-less schedules in that zone. The unit tier keeps the pinned `TZ=America/New_York`, and its stub starter runs with the same `TZ`. A scenario that cannot reach an idle runtime within 90 seconds records a failure and stops before changing state.
+
 > **Production daemon hazard.** `launchDaemonManagement.zsh` modes `All`, `LaunchDaemon`, and `Uninstall` glob `/Library/LaunchDaemons/*.dor.plist`. They would boot out a production `org.churchofjesuschrist.dor`. The suite therefore deploys with `Script` mode only. Teardown never calls `Uninstall`.
 
 What the tier touches:

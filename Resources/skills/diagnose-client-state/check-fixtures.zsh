@@ -395,6 +395,38 @@ declarationChangeSheet="$(runHelper \
     --state-plist "${workDirectory}/state.plist")"
 rejectText "interaction after declaration change" "is before LastDeclarationChangeDetected" "${declarationChangeSheet}"
 
+# A future change time: runtime uses all interaction history, so the note must not claim the Return Code is ignored
+/usr/bin/plutil -replace LastDeclarationChangeDetected -string "$(date -v+1d '+%Y-%m-%d:%H:%M:%S')" "${workDirectory}/state.plist"
+declarationChangeSheet="$(runHelper \
+    --client-log "${workDirectory}/runtime.log" \
+    --install-log "${workDirectory}/offsets.log" \
+    --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+    --state-plist "${workDirectory}/state.plist")"
+rejectText "future declaration change" "is before LastDeclarationChangeDetected" "${declarationChangeSheet}"
+requireText "future declaration change note" "is in the future. 5.4.0 and later then use all reminder interaction history" "${declarationChangeSheet}"
+
+# rememberRedactedToken skips one-character and numeric-only names; both console-user fields are redacted by position
+for shortUser in a 501; do
+    { cat "${workDirectory}/runtime.log"; print -r -- "dor (5.4.0): 2026-10-12 11:00:01 - [NOTICE]          Console user '${shortUser}' detected after boot; deferring post-boot re-evaluation one heartbeat so login can settle."; } > "${workDirectory}/short-user.log"
+    /usr/bin/plutil -create xml1 "${workDirectory}/short-user-state.plist"
+    /usr/bin/plutil -insert PostBootConsoleUserSeen -string "1760280000:${shortUser}" "${workDirectory}/short-user-state.plist"
+    shortUserSheet="$(runHelper \
+        --client-log "${workDirectory}/short-user.log" \
+        --install-log "${workDirectory}/offsets.log" \
+        --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+        --state-plist "${workDirectory}/short-user-state.plist")"
+    requireText "short user state redacted (${shortUser})" "PostBootConsoleUserSeen: 1760280000:<redacted>" "${shortUserSheet}"
+    rejectText "short user state visible (${shortUser})" "1760280000:${shortUser}" "${shortUserSheet}"
+    rejectText "short user notice visible (${shortUser})" "Console user '${shortUser}' detected" "${shortUserSheet}"
+    shortUserSheet="$(runHelper \
+        --client-log "${workDirectory}/short-user.log" \
+        --install-log "${workDirectory}/offsets.log" \
+        --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+        --state-plist "${workDirectory}/short-user-state.plist" \
+        --no-redaction 2>/dev/null)"
+    requireText "short user unredacted (${shortUser})" "PostBootConsoleUserSeen: 1760280000:${shortUser}" "${shortUserSheet}"
+done
+
 # --rdnn reads live paths; this RDNN must never be deployed, so inferred inputs stay "not present on this Mac"
 fixtureRdnn="com.example.diagnosefixture"
 requireExitStatus "rdnn without a dot" 64 --rdnn "nodots"

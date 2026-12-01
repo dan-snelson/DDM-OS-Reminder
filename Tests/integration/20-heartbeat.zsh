@@ -30,7 +30,7 @@ function testKickstartSeedsFingerprint() {
     local liveFingerprint=""
 
     requireHeartbeatDeployment || return 0
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     deleteStateKey "${testStatePlist}" LastDeclarationFingerprint
     setStateKey "${testStatePlist}" NextScheduledReminder "$(stateTimestamp $(( $(date +%s) - 60 )))"
     seedInteraction
@@ -50,7 +50,7 @@ function testKickstartSeedsFingerprint() {
     fi
     assertNotContains "seeding is not a change" "DDM declaration change recorded" "$(logTextSince "${testScriptLog}" "${startLine}")"
 
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     disableHeartbeatLaunches
 }
 
@@ -65,7 +65,7 @@ function testBogusFingerprintLaunchesDeclarationChange() {
         return 0
     fi
 
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     setStateKey "${testStatePlist}" NextScheduledReminder "$(stateTimestamp $(( $(date +%s) + 7200 )))"
     setStateKey "${testStatePlist}" LastBootReevaluation "$(bootEpoch)"
     setStateKey "${testStatePlist}" LastDeclarationFingerprint "00000000000000000000000000000000"
@@ -110,7 +110,7 @@ function testDeclarationChangeRunLogsReevaluation() {
         recordHaystackContext "${testScriptLog}"
     fi
 
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     disableHeartbeatLaunches
 }
 
@@ -119,7 +119,7 @@ function testFalseGivesNoLaunch() {
     local newText=""
 
     requireHeartbeatDeployment || return 0
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     disableHeartbeatLaunches
     startLine="$(logLineCount "${testScriptLog}")"
     kickstartTestDaemon
@@ -135,7 +135,7 @@ function assertStalePidLaunch() {
     local expectedReason="${2}"
     local startLine=0
 
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     setStateKey "${testStatePlist}" NextScheduledReminder "$(stateTimestamp $(( $(date +%s) - 60 )))"
     print -r -- "${pidValue}" > "${testPidFile}"
     seedInteraction
@@ -152,7 +152,7 @@ function assertStalePidLaunch() {
         recordFailure "no launch after removing the stale PID file (${expectedReason})"
     fi
     [[ "$(head -n 1 "${testPidFile}" 2>/dev/null | tr -d '[:space:]')" == "${pidValue}" ]] && recordFailure "stale PID '${pidValue}' still in ${testPidFile}"
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
 }
 
 function testStalePidReplaced() {

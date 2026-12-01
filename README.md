@@ -2,7 +2,7 @@
 
 # DDM OS Reminder (5.4.0)
 
-> More racing stripes for Mac Admins' favorite "set-it-and-forget-it" macOS update reminder: a new or moved DDM deadline **no longer waits for the next scheduled slot**, an old reminder interaction **no longer hides a new declaration** andDDM Emergency Fallback accepts **device-local deadlines**
+> More racing stripes for Mac Admins' favorite "set-it-and-forget-it" macOS update reminder: a new or moved DDM deadline **no longer waits for the next scheduled slot**, an old reminder interaction **no longer hides a new declaration** and DDM Emergency Fallback accepts **device-local deadlines**
 
 <img src="images/after.jpg" alt="Mac Admins’ new favorite for “set-it-and-forget-it” end-user messaging of Apple’s Declarative Device Management-enforced macOS update deadlines" width="800"/>
 
@@ -57,7 +57,7 @@ While Apple’s Declarative Device Management (DDM) provides Mac Admins with a p
 - **Stale `dor.pid` and failed state writes**: A `dor.pid` left by a crash or power loss counts only when it was written after the current boot and names a live `dor.zsh`; otherwise it is removed with a `[WARNING]`. Scheduler state writes are read back, because PlistBuddy exits `0` when it cannot save.
 - **Quieter leftover declarations**: Uncorroborated `install.log` declarations that the installed macOS already meets are logged at `[NOTICE]` instead of `[WARNING]`.
 - **Pre-release test suite**: New [`Tests/`](Tests/README.md) suite, run as root on a test Mac: `sudo zsh Tests/runTests.zsh` (unit) and `--integration` (deploys the throwaway RDNN `com.example.dortest` in `Script` mode only).
-- **Diagnose by serial number**: `Resources/diagnoseReminderState.zsh` (`1.10.0`) names `--no-redaction` output by serial number and reports `LastDeclarationFingerprint` and `LastDeclarationChangeDetected`.
+- **Diagnose by serial number**: `Resources/diagnoseReminderState.zsh` (`1.10.1`) names `--no-redaction` output by serial number and reports `LastDeclarationFingerprint` and `LastDeclarationChangeDetected`.
 
 No preference keys, defaults, or the LaunchDaemon label, path, or interval changed. `All` and `Script` redeployments clear `NextScheduledReminder`, so the first heartbeat after the upgrade launches and seeds `LastDeclarationFingerprint`.
 

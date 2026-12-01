@@ -32,7 +32,7 @@ set -u
 
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
-scriptVersion="1.10.0"
+scriptVersion="1.10.1"
 checklistScriptVersion="5.4.0"
 scriptRelativePath="Resources/diagnoseReminderState.zsh"
 ddmResolverLookbackLines=4000
@@ -966,6 +966,8 @@ function redactSensitiveText() {
     fi
 
     value="$(redactUsersPaths "${value}")"
+    # The quoted console user is redacted by position, because rememberRedactedToken skips short and numeric-only names
+    value="$(print -r -- "${value}" | sed -E "s/Console user '[^']+' detected after boot/Console user '<redacted>' detected after boot/g")"
     if (( ${#redactedHostTokens[@]} > 0 )); then
         for token in "${redactedHostTokens[@]}"; do
             value="$(redactBoundedToken "${value}" "${token}" "<redacted-host>")"
@@ -1787,7 +1789,10 @@ if [[ -n "${lastQuietPeriodReturnCodeRecord}" ]]; then
         quietPeriodReturnCodeEpoch="$(date -j -f "%Y-%m-%d %H:%M:%S" "${quietPeriodReturnCodeTimestamp}" "+%s" 2>/dev/null)"
         lastDeclarationChangeDetected="$(plistKeyValue "${statePlistPath}" "LastDeclarationChangeDetected")"
         lastDeclarationChangeEpoch="$(date -j -f "%Y-%m-%d:%H:%M:%S" "${lastDeclarationChangeDetected}" "+%s" 2>/dev/null)"
-        if [[ "${quietPeriodReturnCodeEpoch}" =~ ^[0-9]+$ && "${lastDeclarationChangeEpoch}" =~ ^[0-9]+$ ]] && (( quietPeriodReturnCodeEpoch < lastDeclarationChangeEpoch )); then
+        # Runtime applies no cutoff for a future change time, so the note must not claim the interaction is ignored
+        if [[ "${lastDeclarationChangeEpoch}" =~ ^[0-9]+$ ]] && (( lastDeclarationChangeEpoch > $(date +%s) )); then
+            identityNotes+=("LastDeclarationChangeDetected (${lastDeclarationChangeDetected}) is in the future. 5.4.0 and later then use all reminder interaction history for the outside-display-window check.")
+        elif [[ "${quietPeriodReturnCodeEpoch}" =~ ^[0-9]+$ && "${lastDeclarationChangeEpoch}" =~ ^[0-9]+$ ]] && (( quietPeriodReturnCodeEpoch < lastDeclarationChangeEpoch )); then
             identityNotes+=("Last Return Code (${quietPeriodReturnCodeTimestamp}) is before LastDeclarationChangeDetected (${lastDeclarationChangeDetected}). 5.4.0 and later ignore it for the outside-display-window check (initial reminder); quiet period still uses it.")
         fi
     fi
@@ -2324,7 +2329,12 @@ if [[ -n "${statePlistPath}" ]]; then
         if plistKeyExists "${statePlistPath}" "${stateKey}"; then
             # PostBootConsoleUserSeen is "<boot epoch>:<user>"; redact the user even when the log never named it
             [[ "${stateKey}" == "PostBootConsoleUserSeen" ]] && rememberRedactedToken "$(plistKeyValue "${statePlistPath}" "${stateKey}" | sed 's/^[0-9]*://')"
-            echo "- ${stateKey}: $(redactSensitiveText "$(plistKeyValue "${statePlistPath}" "${stateKey}")")"
+            stateValue="$(plistKeyValue "${statePlistPath}" "${stateKey}")"
+            if [[ "${stateKey}" == "PostBootConsoleUserSeen" && "${redactionEnabled}" == "true" && "${stateValue}" == *:* ]]; then
+                echo "- ${stateKey}: ${stateValue%%:*}:<redacted>"
+            else
+                echo "- ${stateKey}: $(redactSensitiveText "${stateValue}")"
+            fi
         else
             echo "- ${stateKey}: absent"
         fi

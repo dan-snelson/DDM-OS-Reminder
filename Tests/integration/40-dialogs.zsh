@@ -28,7 +28,7 @@ function requireDialogs() {
         skipTest "no terminal to confirm what the dialog showed"
         return 1
     fi
-    waitForIdleRuntime
+    waitForIdleRuntime || return 0
     setStateKey "${testStatePlist}" NextScheduledReminder "FALSE"
     rm -f "${testFallbackPlist}"
 }

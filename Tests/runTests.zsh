@@ -528,6 +528,8 @@ if [[ "${integrationRequested}" == "YES" ]]; then
     say ""
     say "== Integration tier (${testRdnn}; Script mode only; production daemon untouched) =="
     integrationStarted="YES"
+    # The live LaunchDaemon parses zone-less schedules in the Mac's own time zone; fixtures must match it
+    unset TZ
     sourceTier integration
     runTier integration
 fi

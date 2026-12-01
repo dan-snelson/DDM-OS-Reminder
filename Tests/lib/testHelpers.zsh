@@ -933,7 +933,8 @@ function runStarter() {
     local expectLaunch="${1:-maybe}"
 
     launchesBefore="$(launchCount)"
-    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin DOR_STUB_STATE="${starterDir}" /bin/zsh "${starterDir}/dor-starter.zsh" > "${starterDir}/starter.stdout" 2>&1
+    # Pass the runner TZ through, so the starter parses fixture schedules in the zone stateTimestamp wrote them
+    env -i ${TZ:+"TZ=${TZ}"} PATH=/usr/bin:/bin:/usr/sbin:/sbin DOR_STUB_STATE="${starterDir}" /bin/zsh "${starterDir}/dor-starter.zsh" > "${starterDir}/starter.stdout" 2>&1
     starterExitCode=$?
 
     # The starter backgrounds the main script; give it time to record the launch
@@ -1168,6 +1169,7 @@ function testRuntimeActive() {
 
 # Wait (up to 90 s) until no deployed dor.zsh run is active, so scenarios do not overlap
 # Idle means no live runtime on three checks over 1 second, because the starter logs its launch line just before it launches dor.zsh
+# On timeout it records a failure and returns 1; callers use `waitForIdleRuntime || return 0` so the scenario stops before changing state
 function waitForIdleRuntime() {
     local waited=0
     local idleChecks=0
@@ -1183,6 +1185,7 @@ function waitForIdleRuntime() {
         sleep 0.5
         (( waited++ ))
     done
+    recordFailure "deployed dor.zsh still active after 90 s; scenario stopped so runs do not overlap"
     return 1
 }
 

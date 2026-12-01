@@ -37,14 +37,14 @@ function testReleaseVersions() {
     assertEquals "assemble.zsh scriptVersion" "${releaseVersion}" "$(scriptVersionOf "${asmPath}")"
     assertEquals "launchDaemonManagement.zsh scriptVersion" "${releaseVersion}" "$(scriptVersionOf "${ldmPath}")"
     assertEquals "reminderDialog.zsh scriptVersion" "${releaseVersion}" "$(scriptVersionOf "${rdPath}")"
-    if [[ "${releaseKind}" == "prerelease" ]]; then
-        if ! changelogHeadingMatchesRelease "${topHeading}"; then
-            recordFailure "CHANGELOG.md top heading"
+    if ! changelogHeadingMatchesRelease "${topHeading}"; then
+        recordFailure "CHANGELOG.md top heading"
+        if [[ "${releaseKind}" == "prerelease" ]]; then
             recordFailure "  expected: ### Version ${releaseVersion} (optionally followed by ' (…)')"
-            recordFailure "  actual:   ${topHeading}"
+        else
+            recordFailure "  expected: ### Version ${releaseVersion} (optionally followed by ' (DD-Mon-YYYY)')"
         fi
-    else
-        assertEquals "CHANGELOG.md top heading" "### Version ${releaseVersion}" "${topHeading}"
+        recordFailure "  actual:   ${topHeading}"
     fi
 }
 

@@ -1,8 +1,8 @@
 ![GitHub release (latest by date)](https://img.shields.io/github/v/release/dan-snelson/DDM-OS-Reminder?display_name=tag) ![GitHub pre-release (latest by date)](https://img.shields.io/github/v/release/dan-snelson/DDM-OS-Reminder?display_name=tag&include_prereleases) ![GitHub issues](https://img.shields.io/github/issues-raw/dan-snelson/DDM-OS-Reminder) ![GitHub closed issues](https://img.shields.io/github/issues-closed-raw/dan-snelson/DDM-OS-Reminder) ![GitHub pull requests](https://img.shields.io/github/issues-pr-raw/dan-snelson/DDM-OS-Reminder) ![GitHub closed pull requests](https://img.shields.io/github/issues-pr-closed-raw/dan-snelson/DDM-OS-Reminder) [![swiftDialog](https://img.shields.io/badge/swiftDialog-Enabled-blue)](https://swiftdialog.app) [![Semgrep Security Scan](https://img.shields.io/badge/security%20scanned%20by-Semgrep-00C7B7?style=flat&logo=semgrep&logoColor=white)](https://semgrep.dev)
 
-# DDM OS Reminder (5.4.0b2)
+# DDM OS Reminder (5.4.0)
 
-> More racing stripes for Mac Admins' favorite "set-it-and-forget-it" macOS update reminder: reminders now **wait out Maintenance DarkWake**, **re-check deadlines after reboot**, and keep your branding when the network lags, thanks to **cached icons**
+> More racing stripes for Mac Admins' favorite "set-it-and-forget-it" macOS update reminder: reminders now **react to DDM declaration changes** between scheduled slots, DDM Emergency Fallback accepts **device-local deadlines**, and **login-safe preference reads** keep managed settings intact
 
 <img src="images/after.jpg" alt="Mac Admins’ new favorite for “set-it-and-forget-it” end-user messaging of Apple’s Declarative Device Management-enforced macOS update deadlines" width="800"/>
 
@@ -47,7 +47,23 @@ While Apple’s Declarative Device Management (DDM) provides Mac Admins with a p
 
 ---
 
-## :new: 5.3.0 Highlights
+## :new: 5.4.0 Highlights
+
+- **Reacts to DDM declaration changes**: `dor-starter.zsh` fingerprints the active declarations in `SoftwareUpdateDDMStatePersistence.plist` on each heartbeat. A new or changed declaration that arrives between `DailyReminderTimes` slots now triggers a deadline re-evaluation, so an early deadline no longer misses its pre-deadline threshold reminders. The fingerprint is stored in the new runtime-only `dor-state.plist` key `LastDeclarationFingerprint`.
+- **New declarations get their initial reminder**: Outside the `DaysBeforeDeadlineDisplayReminder` window, an interaction with the previous update's reminder no longer delays the first reminder for a new declaration by up to `OutsideDisplayWindowPeriodicReminderDays`. The change time is recorded in the new runtime-only key `LastDeclarationChangeDetected`; the quiet period still uses the most recent interaction.
+- **Device-local DDM Emergency Fallback deadlines**: Parameter 6 accepts a deadline without a timezone (`2026-08-04T18:00:00`), read in each Mac's local time like Apple's `EnforcedInstallDate`. Deployment warns when the deadline is already past, and runtime warns when a confirmed DDM declaration supersedes an invalid or stale fallback.
+- **Login-safe preference reads**: Each preference key is read with its own PlistBuddy call, and a managed plist that changes or disappears during the load (for example, while macOS rewrites `/Library/Managed Preferences` at login) triggers one stable reload instead of mixing values or storing PlistBuddy error text.
+- **Steadier post-boot re-check**: The starter confirms the console user through `scutil` on two heartbeats before the once-per-boot re-evaluation, so it no longer starts in the middle of login.
+- **Stale `dor.pid` and failed state writes**: A `dor.pid` left by a crash or power loss counts only when it was written after the current boot and names a live `dor.zsh`; otherwise it is removed with a `[WARNING]`. Scheduler state writes are read back, because PlistBuddy exits `0` when it cannot save.
+- **Quieter leftover declarations**: Uncorroborated `install.log` declarations that the installed macOS already meets are logged at `[NOTICE]` instead of `[WARNING]`.
+- **Pre-release test suite**: New [`Tests/`](Tests/README.md) suite, run as root on a test Mac: `sudo zsh Tests/runTests.zsh` (unit) and `--integration` (deploys the throwaway RDNN `com.example.dortest` in `Script` mode only).
+- **Diagnose by serial number**: `Resources/diagnoseReminderState.zsh` (`1.10.0`) names `--no-redaction` output by serial number and reports `LastDeclarationFingerprint` and `LastDeclarationChangeDetected`.
+
+No preference keys, defaults, or the LaunchDaemon label, path, or interval changed. `All` and `Script` redeployments clear `NextScheduledReminder`, so the first heartbeat after the upgrade launches and seeds `LastDeclarationFingerprint`.
+
+---
+
+## 5.3.0 Highlights
 
 - **Waits out Maintenance DarkWake**: A reminder that comes due while the Mac sleeps no longer launches during a Maintenance DarkWake (`pmset -g systemstate` lists `CPU` without `Graphics`). `dor-starter.zsh` defers to the next heartbeat, and `dor.zsh` re-checks before building the dialog, so pre-deadline threshold, aggressive, and Force reminders appear at the first full wake instead of on a sleeping display.
 - **Cached branding icons**: Icon downloads wait up to 5 seconds for the network, run in parallel with one retry, and accept only image content. The last good downloads are cached in `/Library/Management/<rdnn>/dor-icon-*` and survive `All` / `Script` redeployments; with no download and no cache, the macOS icon falls back to `Software Update.app` and the overlay icon is omitted instead of showing the Finder icon.
@@ -105,7 +121,7 @@ Review the [5.0.0 upgrade notes](#500-upgrade-notes) before rollout.
 
 Use this opt-in path when managed Macs remain reachable but normal DDM software-update resolution is unavailable or unreliable. In Jamf Pro, set Parameter 5 to the required macOS version (`26.6`) and Parameter 6 to the deadline.
 
-Parameter 6 accepts three forms. Starting with `5.4.0b1`, a deadline without a timezone (`2026-08-04T18:00:00`) is read in each Mac's own local time, the same way Apple's DDM `EnforcedInstallDate` is; this is the recommended form. A trailing `Z` (`2026-08-04T22:00:00Z`) means UTC, and an explicit offset (`2026-08-04T18:00:00-04:00` or `+05:30`) means that fixed offset. Copying a declaration's `EnforcedInstallDate` and appending `Z` shifts the deadline by the Mac's UTC offset (for example, 7 hours early in Mountain Standard Time).
+Parameter 6 accepts three forms. Starting with `5.4.0`, a deadline without a timezone (`2026-08-04T18:00:00`) is read in each Mac's own local time, the same way Apple's DDM `EnforcedInstallDate` is; this is the recommended form. A trailing `Z` (`2026-08-04T22:00:00Z`) means UTC, and an explicit offset (`2026-08-04T18:00:00-04:00` or `+05:30`) means that fixed offset. Copying a declaration's `EnforcedInstallDate` and appending `Z` shifts the deadline by the Mac's UTC offset (for example, 7 hours early in Mountain Standard Time).
 
 Both values must be valid. Blank values intentionally disable fallback; partial or malformed values remove stale fallback data. Runtime validates the deployment-owned plist without repairing it and evaluates it for normal resolver states `missing`, `conflict`, `noMatch`, and `invalidVersion`. Evaluation is logged at `[NOTICE]`. `[WARNING]` is used when a fallback requirement actually reaches reminder display, when deployment writes a deadline that is already in the past, and when a confirmed DDM declaration supersedes a fallback that is invalid or stale (a different macOS version, or a deadline that resolves to a different time). Those warnings never change which requirement is used. Missing or invalid fallback data preserves the original suppression state. A confirmed Apple DDM declaration supersedes persisted fallback automatically, and unknown resolver states fail closed without fallback evaluation. A `conflict` caused only by a leftover declaration the Mac already meets (`softwareupdated` logged `No updates found for DDM to enforce`), or by `softwareupdated` offering a different macOS than the declaration the Mac already meets, skips fallback evaluation and reports the Mac as up to date.
 
@@ -164,7 +180,7 @@ Use [`Resources/monitorRemoteSession.zsh`](Resources/monitorRemoteSession.zsh) f
 zsh assemble.zsh '/Users/dan/Downloads/DDM-OS-Reminder-5.1.0/Artifacts/us.snelson.dorm-2026-10-13-073608.plist'
 
 =====================================================================================
-🧩 Assemble DDM OS Reminder (5.3.0)
+🧩 Assemble DDM OS Reminder (5.4.0)
 =====================================================================================
 
 📍 Full Paths:

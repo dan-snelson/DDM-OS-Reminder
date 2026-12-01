@@ -94,7 +94,7 @@ Options:
   --keep             Keep the work directory and the com.example.dortest deployment after the run
   --release <x.y.z>  Require every scriptVersion and the top CHANGELOG heading to equal <x.y.z>
   --prerelease <x.y.zbN>
-                     Same check for a beta such as 5.4.0b1; the CHANGELOG heading may add
+                     Same check for a beta such as 5.5.0b1; the CHANGELOG heading may add
                      a parenthetical, such as (Unreleased) or a date
   --help, -h         Show this help
 
@@ -135,12 +135,16 @@ function changelogTopHeading() {
     grep -m 1 -E '^### Version ' "${changelogPath}" 2>/dev/null
 }
 
-# --release needs the exact heading; a --prerelease heading may add " (Unreleased)" or a date
+# A --release heading may add a " (DD-Mon-YYYY)" release date, never "(Unreleased)"; a --prerelease heading may add any parenthetical
 function changelogHeadingMatchesRelease() {
     local topHeading="${1}"
 
     [[ "${topHeading}" == "### Version ${releaseVersion}" ]] && return 0
-    [[ "${releaseKind}" == "prerelease" && "${topHeading}" == "### Version ${releaseVersion} ("*")" ]]
+    if [[ "${releaseKind}" == "prerelease" ]]; then
+        [[ "${topHeading}" == "### Version ${releaseVersion} ("*")" ]]
+    else
+        [[ "${topHeading}" == "### Version ${releaseVersion} ("[0-9][0-9]-[A-Z][a-z][a-z]-[0-9][0-9][0-9][0-9]")" ]]
+    fi
 }
 
 function gitRun() {
@@ -193,7 +197,7 @@ function parseArguments() {
                 shift
                 ;;
             --prerelease )
-                [[ "${2:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+b[0-9]+$ ]] || banner STOP "Invalid --prerelease value" "--prerelease needs a beta version such as 5.4.0b1 (got '${2:-}')." "The prerelease check compares every scriptVersion and the CHANGELOG heading to this value." "sudo zsh Tests/runTests.zsh --integration --prerelease 5.4.0b1" 64
+                [[ "${2:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+b[0-9]+$ ]] || banner STOP "Invalid --prerelease value" "--prerelease needs a beta version such as 5.5.0b1 (got '${2:-}')." "The prerelease check compares every scriptVersion and the CHANGELOG heading to this value." "sudo zsh Tests/runTests.zsh --integration --prerelease 5.5.0b1" 64
                 [[ -z "${releaseKind}" ]] || banner STOP "Both --release and --prerelease given" "Only one version check can run per invocation." "Each flag accepts a different version form and CHANGELOG heading." "Pick one: --release <x.y.z> or --prerelease <x.y.zbN>" 64
                 releaseVersion="${2}"
                 releaseKind="prerelease"
@@ -299,11 +303,11 @@ function preflightVersions() {
             if [[ "${releaseKind}" == "prerelease" ]]; then
                 banner STOP "Prerelease ${releaseVersion} does not match the checkout" "${(j:; :)mismatches}." "A prerelease run must test exactly the beta being deployed (the version test is skipped, not reported as a FAIL)." "Set each file listed above to ${releaseVersion} (CHANGELOG heading '### Version ${releaseVersion}', optionally followed by ' (Unreleased)' or a date), then rerun with --prerelease ${releaseVersion}" 69
             else
-                banner STOP "Release ${releaseVersion} does not match the checkout" "${(j:; :)mismatches}." "A release run must test exactly the versions being shipped (the version test is skipped, not reported as a FAIL)." "Set each file listed above to ${releaseVersion} (CHANGELOG heading '### Version ${releaseVersion}', no '(Unreleased)'), then rerun with --release ${releaseVersion}" 69
+                banner STOP "Release ${releaseVersion} does not match the checkout" "${(j:; :)mismatches}." "A release run must test exactly the versions being shipped (the version test is skipped, not reported as a FAIL)." "Set each file listed above to ${releaseVersion} (CHANGELOG heading '### Version ${releaseVersion}', optionally followed by a release date such as ' (01-Dec-2026)', never '(Unreleased)'), then rerun with --release ${releaseVersion}" 69
             fi
         fi
     elif [[ "${topHeading}" == *"(Unreleased)"* ]]; then
-        banner INFO "Pre-release build" "CHANGELOG top heading is '${topHeading#\#\#\# }'; scripts are ${rdVersion}." "The final pre-release check (workflow step 6) has not run yet." "Bump scriptVersion and the CHANGELOG heading, then: sudo zsh Tests/runTests.zsh --integration --release <version> (a beta such as 5.4.0b1: --prerelease <version>)"
+        banner INFO "Pre-release build" "CHANGELOG top heading is '${topHeading#\#\#\# }'; scripts are ${rdVersion}." "The final pre-release check (workflow step 6) has not run yet." "Bump scriptVersion and the CHANGELOG heading, then: sudo zsh Tests/runTests.zsh --integration --release <version> (a beta such as 5.5.0b1: --prerelease <version>)"
     fi
 }
 

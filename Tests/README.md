@@ -28,7 +28,7 @@ Then, from the top of the checkout:
 ```zsh
 sudo zsh Tests/runTests.zsh                          # unit tier (default)
 sudo zsh Tests/runTests.zsh --integration            # unit tier, then the integration tier
-sudo zsh Tests/runTests.zsh --integration --prerelease 5.4.0b1
+sudo zsh Tests/runTests.zsh --integration --prerelease 5.5.0b1
 sudo zsh Tests/runTests.zsh --integration --release 5.4.0
 ```
 
@@ -39,8 +39,8 @@ sudo zsh Tests/runTests.zsh --integration --release 5.4.0
 | `--skip-dialogs` | Leave out integration scenarios that show swiftDialog windows. |
 | `--filter <text>` | Run only tests whose `[group] description` contains `<text>`, for example `--filter unit/starter`. |
 | `--keep` | Keep the work directory and the `com.example.dortest` deployment after the run. |
-| `--release <x.y.z>` | Require `scriptVersion` in `assemble.zsh`, `launchDaemonManagement.zsh`, and `reminderDialog.zsh`, and the top `CHANGELOG.md` heading, to equal `<x.y.z>`. |
-| `--prerelease <x.y.zbN>` | Same check for a beta such as `5.4.0b1`. The top `CHANGELOG.md` heading may add a parenthetical, such as `### Version 5.4.0b1 (Unreleased)` or a date. Cannot be combined with `--release`. |
+| `--release <x.y.z>` | Require `scriptVersion` in `assemble.zsh`, `launchDaemonManagement.zsh`, and `reminderDialog.zsh`, and the top `CHANGELOG.md` heading, to equal `<x.y.z>`. The heading may add a release date, such as `### Version 5.4.0 (01-Dec-2026)`, but not `(Unreleased)`. |
+| `--prerelease <x.y.zbN>` | Same check for a beta such as `5.5.0b1`. The top `CHANGELOG.md` heading may add a parenthetical, such as `### Version 5.5.0b1 (Unreleased)` or a date. Cannot be combined with `--release`. |
 | `--help` | Show usage. |
 
 Each test prints one line:
@@ -71,8 +71,8 @@ The exit status is `0` only when nothing failed. Bring that log back after every
 3. `sudo zsh Tests/runTests.zsh`
 4. `sudo zsh Tests/runTests.zsh --integration`
 5. Bring the results log back, fix, and repeat from step 2.
-   For a beta, bump `scriptVersion` and the `CHANGELOG.md` heading to the beta version (for example `5.4.0b1`), then run `sudo zsh Tests/runTests.zsh --integration --prerelease 5.4.0b1` before you deploy it to test Macs.
-6. Bump `scriptVersion` and the `CHANGELOG.md` heading, then run `sudo zsh Tests/runTests.zsh --integration --release 5.4.0`. Until the bump, `--release 5.4.0` stops on purpose, because the scripts are still `5.3.0`.
+   For a beta, bump `scriptVersion` and the `CHANGELOG.md` heading to the beta version (for example `5.5.0b1`), then run `sudo zsh Tests/runTests.zsh --integration --prerelease 5.5.0b1` before you deploy it to test Macs.
+6. Bump `scriptVersion` and the `CHANGELOG.md` heading, then run `sudo zsh Tests/runTests.zsh --integration --release 5.4.0`. Until the bump, `--release` stops on purpose, because the scripts and the `CHANGELOG.md` heading still carry the previous or beta version.
 7. Deploy 5.4.0 through the MDM over 5.3.0, and confirm the first heartbeat seeds `LastDeclarationFingerprint`.
 
 ## Missed-step guards

@@ -1,5 +1,5 @@
 # DDM OS Reminder
-## Version 5.1.0
+## Version 5.4.0
 
 
 
@@ -35,6 +35,14 @@ Icon?
 !.codex/skills/pre-release-review
 !.codex/skills/README.md
 .envrc
+
+### Claude Code
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/diagnose-client-state
+!.claude/skills/pre-release-review
+!.claude/skills/README.md
 
 
 ### Project temp

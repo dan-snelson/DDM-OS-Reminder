@@ -20,7 +20,7 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # Script Version
-scriptVersion="5.3.0"
+scriptVersion="5.4.0"
 
 # Client-side Log
 scriptLog="/var/log/org.churchofjesuschrist.log"
@@ -102,8 +102,14 @@ isDemoModeRequested="NO"
 schedulerEnabledForCurrentRun="NO"
 [[ "${launchSource}" == "starter" && "${isDemoModeRequested}" != "YES" ]] && schedulerEnabledForCurrentRun="YES"
 launchReason="${DOR_LAUNCH_REASON:-}"
-postBootReevaluationRun="NO"
-[[ "${schedulerEnabledForCurrentRun}" == "YES" && "${launchReason}" == "postBoot" ]] && postBootReevaluationRun="YES"
+reevaluationRun="NO"
+reevaluationLabel=""
+if [[ "${schedulerEnabledForCurrentRun}" == "YES" ]]; then
+    case "${launchReason}" in
+        postBoot          ) reevaluationRun="YES"; reevaluationLabel="Post-boot" ;;
+        declarationChange ) reevaluationRun="YES"; reevaluationLabel="Declaration-change" ;;
+    esac
+fi
 activeDialogPid=""
 activeDialogMonitorPid=""
 dialogRuntimeDirectory=""
@@ -122,6 +128,7 @@ preDeadlineThresholdSignature=""
 preDeadlineThresholdDeliveredCSV=""
 preDeadlineThresholdSkippedCSV=""
 ownsDorPidFile="NO"
+stalePidReason=""
 typeset -ga dailyReminderTimesResolved=()
 typeset -ga minutesBeforeDeadlineReminderScheduleResolved=()
 
@@ -141,6 +148,9 @@ deadlineFormatLanguageCode="en"
 relativeDeadlineTimeFormatHumanReadable="+%-l:%M %p"
 declare -A preferenceExplicitlySet=()
 declare -A dateFormatDeadlineHumanReadableLocalized=()
+typeset -ga dynamicLocalizedPreferenceVariables=()
+preferencePlistReadValue=""
+preferencePlistReadDisturbed="false"
 
 
 
@@ -507,48 +517,61 @@ function isValidCivilDate() {
 
 function isValidFallbackEnforcementDate() {
     local value="${1}"
-    local timestampRegex='^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(Z|[+-][0-9]{2}:[0-9]{2})$'
+    local timestampRegex='^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(Z|[+-][0-9]{2}:[0-9]{2})?$'
 
     [[ "${value}" =~ ${timestampRegex} ]] || return 1
     epochFromISO8601Timestamp "${value}" >/dev/null 2>&1
 }
 
+# Sets fallbackDeclarationVersion, fallbackDeclarationBuild, and fallbackDeclarationDeadline; on failure, fallbackDeclarationReason
+function readFallbackDeclaration() {
+    local schemaVersion=""
+    local fallbackSource=""
+
+    fallbackDeclarationVersion=""
+    fallbackDeclarationBuild=""
+    fallbackDeclarationDeadline=""
+    fallbackDeclarationReason=""
+
+    if ! /usr/bin/plutil -lint "${dorFallbackDeclarationPlistPath}" >/dev/null 2>&1; then
+        fallbackDeclarationReason="'${dorFallbackDeclarationPlistPath}' is unreadable or corrupt; redeploy with Parameters 5 and 6"
+        return 1
+    fi
+
+    schemaVersion="$(/usr/bin/plutil -extract SchemaVersion raw -expect integer "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || schemaVersion=""
+    fallbackDeclarationVersion="$(/usr/bin/plutil -extract VersionString raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackDeclarationVersion=""
+    fallbackDeclarationBuild="$(/usr/bin/plutil -extract BuildVersionString raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackDeclarationBuild=""
+    fallbackDeclarationDeadline="$(/usr/bin/plutil -extract EnforcedInstallDate raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackDeclarationDeadline=""
+    fallbackSource="$(/usr/bin/plutil -extract Source raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackSource=""
+
+    if [[ "${schemaVersion}" != "1" || "${fallbackDeclarationBuild}" != "(null)" || "${fallbackSource}" != "JamfProScriptParameters" ]]; then
+        fallbackDeclarationReason="'${dorFallbackDeclarationPlistPath}' has an unexpected schema; redeploy with Parameters 5 and 6"
+        return 1
+    fi
+
+    if ! isValidDDMVersionString "${fallbackDeclarationVersion}"; then
+        fallbackDeclarationReason="macOS version '${fallbackDeclarationVersion:-missing}' is invalid; redeploy with a valid Parameter 5"
+        return 1
+    fi
+
+    if ! isValidFallbackEnforcementDate "${fallbackDeclarationDeadline}"; then
+        fallbackDeclarationReason="deadline '${fallbackDeclarationDeadline:-missing}' is invalid; redeploy with a valid Parameter 6"
+        return 1
+    fi
+
+    return 0
+}
+
 function selectMDMFallbackRequirement() {
     local normalResolverStatus="${1:-${normalDDMResolverStatus:-unknown}}"
-    local schemaVersion=""
-    local fallbackVersion=""
-    local fallbackBuild=""
-    local fallbackDeadline=""
-    local fallbackSource=""
 
     if [[ ! -f "${dorFallbackDeclarationPlistPath}" ]]; then
         notice "DDM Emergency Fallback not configured (${dorFallbackDeclarationPlistPath:t} absent); nothing to fall back to (DDM status=${normalResolverStatus})"
         return 1
     fi
 
-    if ! /usr/bin/plutil -lint "${dorFallbackDeclarationPlistPath}" >/dev/null 2>&1; then
-        warning "DDM Emergency Fallback ignored: '${dorFallbackDeclarationPlistPath}' is unreadable or corrupt; redeploy with Parameters 5 and 6 (DDM status=${normalResolverStatus})"
-        return 1
-    fi
-
-    schemaVersion="$(/usr/bin/plutil -extract SchemaVersion raw -expect integer "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || schemaVersion=""
-    fallbackVersion="$(/usr/bin/plutil -extract VersionString raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackVersion=""
-    fallbackBuild="$(/usr/bin/plutil -extract BuildVersionString raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackBuild=""
-    fallbackDeadline="$(/usr/bin/plutil -extract EnforcedInstallDate raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackDeadline=""
-    fallbackSource="$(/usr/bin/plutil -extract Source raw -expect string "${dorFallbackDeclarationPlistPath}" 2>/dev/null)" || fallbackSource=""
-
-    if [[ "${schemaVersion}" != "1" || "${fallbackBuild}" != "(null)" || "${fallbackSource}" != "JamfProScriptParameters" ]]; then
-        warning "DDM Emergency Fallback ignored: '${dorFallbackDeclarationPlistPath}' has an unexpected schema; redeploy with Parameters 5 and 6 (DDM status=${normalResolverStatus})"
-        return 1
-    fi
-
-    if ! isValidDDMVersionString "${fallbackVersion}"; then
-        warning "DDM Emergency Fallback ignored: macOS version '${fallbackVersion:-missing}' is invalid; redeploy with a valid Parameter 5 (DDM status=${normalResolverStatus})"
-        return 1
-    fi
-
-    if ! isValidFallbackEnforcementDate "${fallbackDeadline}"; then
-        warning "DDM Emergency Fallback ignored: deadline '${fallbackDeadline:-missing}' is invalid or lacks a timezone; redeploy with a valid Parameter 6 (DDM status=${normalResolverStatus})"
+    if ! readFallbackDeclaration; then
+        warning "DDM Emergency Fallback ignored: ${fallbackDeclarationReason} (DDM status=${normalResolverStatus})"
         return 1
     fi
 
@@ -556,9 +579,9 @@ function selectMDMFallbackRequirement() {
     ddmResolverSource="mdmFallback"
     ddmResolverSuppressionType=""
     ddmResolverReason="DDM update check returned ${normalResolverStatus}; DDM Emergency Fallback selected"
-    ddmVersionString="${fallbackVersion}"
-    ddmBuildVersionString="${fallbackBuild}"
-    ddmEnforcedInstallDate="${fallbackDeadline}"
+    ddmVersionString="${fallbackDeclarationVersion}"
+    ddmBuildVersionString="${fallbackDeclarationBuild}"
+    ddmEnforcedInstallDate="${fallbackDeclarationDeadline}"
     ddmDeclarationLogTimestamp=""
     ddmDeclarationRawLine=""
 
@@ -744,6 +767,44 @@ function removeDorPidFile() {
     ownsDorPidFile="NO"
 }
 
+function dorPidFileNamesActiveRuntime() {
+    local pidFileEpoch=""
+    local recordedPid=""
+    local processCommand=""
+
+    stalePidReason=""
+
+    # A PID file from before this boot can name an unrelated process that reused the PID
+    if [[ "${lastBootTime}" =~ ^[0-9]+$ ]]; then
+        pidFileEpoch="$(stat -f %m "${dorPidFilePath}" 2>/dev/null)"
+        if [[ ! "${pidFileEpoch}" =~ ^[0-9]+$ ]]; then
+            stalePidReason="modification time unreadable"
+            return 1
+        elif (( pidFileEpoch < lastBootTime )); then
+            stalePidReason="written before the current boot"
+            return 1
+        fi
+    fi
+
+    recordedPid="$(head -n 1 "${dorPidFilePath}" 2>/dev/null | tr -d '[:space:]')"
+    if [[ ! "${recordedPid}" =~ ^[0-9]+$ ]] || (( recordedPid <= 1 )); then
+        stalePidReason="no valid PID"
+        return 1
+    elif [[ "${recordedPid}" == "$$" ]]; then
+        stalePidReason="PID ${recordedPid} is this run"
+        return 1
+    fi
+
+    processCommand="$(ps -p "${recordedPid}" -o command= 2>/dev/null || true)"
+    if [[ -z "${processCommand}" ]]; then
+        stalePidReason="PID ${recordedPid} is not running"
+        return 1
+    elif [[ "${processCommand}" != *"${dorScriptPath}"* ]]; then
+        stalePidReason="PID ${recordedPid} is not '${dorScriptPath}'"
+        return 1
+    fi
+}
+
 function initializeDorPidFile() {
     if ! shouldManageDaemonScheduling; then
         return 0
@@ -754,11 +815,11 @@ function initializeDorPidFile() {
     chmod 755 "${deploymentScriptDirectory}" 2>/dev/null || true
 
     if [[ -f "${dorPidFilePath}" ]]; then
-        if pgrep -F "${dorPidFilePath}" >/dev/null 2>&1; then
+        if dorPidFileNamesActiveRuntime; then
             fatal "No reminder shown: another ${humanReadableScriptName} process is already running. Next step: None; if this repeats, confirm the PID in '${dorPidFilePath}' belongs to a running ${humanReadableScriptName} process."
         fi
 
-        warning "Removing stale PID file '${dorPidFilePath}'."
+        warning "Removing stale PID file '${dorPidFilePath}' (${stalePidReason})."
         rm -f "${dorPidFilePath}" 2>/dev/null || true
     fi
 
@@ -875,6 +936,7 @@ function ensureReminderStatePlist() {
 function writeReminderStateKey() {
     local stateKey="${1}"
     local stateValue="${2}"
+    local storedValue=""
 
     ensureReminderStatePlist || return 1
 
@@ -889,10 +951,17 @@ function writeReminderStateKey() {
             return 1
         fi
     fi
+
+    # PlistBuddy exits 0 even when it cannot save the plist (for example, a uchg flag); confirm the stored value
+    if ! storedValue="$( /usr/libexec/PlistBuddy -c "Print :${stateKey}" "${dorStatePlistPath}" 2>/dev/null )" || [[ "${storedValue}" != "${stateValue}" ]]; then
+        warning "Unable to save scheduler state key '${stateKey}' in '${dorStatePlistPath}'."
+        return 1
+    fi
 }
 
 function readReminderStateKey() {
     local stateKey="${1}"
+    local stateValue=""
 
     if shouldManageDaemonScheduling; then
         ensureReminderStatePlist || return 1
@@ -904,7 +973,10 @@ function readReminderStateKey() {
         fi
     fi
 
-    /usr/libexec/PlistBuddy -c "Print :${stateKey}" "${dorStatePlistPath}" 2>/dev/null || true
+    # PlistBuddy prints "File Doesn't Exist, Will Create: …" on stdout when the plist vanishes; keep output only from a successful read
+    if stateValue="$( /usr/libexec/PlistBuddy -c "Print :${stateKey}" "${dorStatePlistPath}" 2>/dev/null )"; then
+        print -r -- "${stateValue}"
+    fi
 }
 
 function deleteReminderStateKey() {
@@ -1259,7 +1331,7 @@ function setNextReminderScheduleForPendingThresholdOrBaseline() {
     fi
 }
 
-function setNextReminderScheduleForPostBootReevaluation() {
+function setNextReminderScheduleForReevaluation() {
     local nowEpoch="$(date +%s)"
     local storedSchedule=""
     local storedEpoch=""
@@ -1284,11 +1356,11 @@ function setNextReminderScheduleForPostBootReevaluation() {
 
     # Pull the stored schedule earlier when the re-resolved deadline needs it; never push it later
     if [[ -n "${thresholdEpoch}" ]] && (( thresholdEpoch < storedEpoch )); then
-        setNextReminderScheduleExactEpoch "${thresholdEpoch}" "Post-boot re-evaluation: ${thresholdMinutes}-minute pre-deadline threshold"
+        setNextReminderScheduleExactEpoch "${thresholdEpoch}" "${reevaluationLabel} re-evaluation: ${thresholdMinutes}-minute pre-deadline threshold"
     elif [[ -n "${aggressiveStartEpoch}" ]] && (( aggressiveStartEpoch < storedEpoch )); then
-        setNextReminderScheduleExactEpoch "${aggressiveStartEpoch}" "Post-boot re-evaluation: aggressive-mode start (${aggressiveModePastDeadlineHours} hour(s) past effective deadline)"
+        setNextReminderScheduleExactEpoch "${aggressiveStartEpoch}" "${reevaluationLabel} re-evaluation: aggressive-mode start (${aggressiveModePastDeadlineHours} hour(s) past effective deadline)"
     else
-        setNextReminderScheduleExactEpoch "${storedEpoch}" "Post-boot re-evaluation kept existing schedule"
+        setNextReminderScheduleExactEpoch "${storedEpoch}" "${reevaluationLabel} re-evaluation kept existing schedule"
     fi
 }
 
@@ -1731,8 +1803,18 @@ function epochFromISO8601Timestamp() {
         offsetSign="${match[7]}"
         offsetHours=$(( 10#${match[8]} ))
         offsetMinutes=$(( 10#${match[9]} ))
-    elif [[ "${sourceTimestamp}" =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$' ]]; then
+    elif [[ "${sourceTimestamp}" =~ '^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})$' ]]; then
+        # Device-local (no zone); date -jf silently rolls impossible values forward (02-30 becomes 03-02), so range-check first
+        year=$(( 10#${match[1]} ))
+        month=$(( 10#${match[2]} ))
+        day=$(( 10#${match[3]} ))
+        hour=$(( 10#${match[4]} ))
+        minute=$(( 10#${match[5]} ))
+        second=$(( 10#${match[6]} ))
+        isValidCivilDate "${year}" "${month}" "${day}" || return 1
+        (( hour <= 23 && minute <= 59 && second <= 59 )) || return 1
         parsedEpoch=$(date -jf "%Y-%m-%dT%H:%M:%S" "${sourceTimestamp}" "+%s" 2>/dev/null)
+        [[ -n "${parsedEpoch}" ]] || return 1
         echo "${parsedEpoch}"
         return 0
     else
@@ -2013,6 +2095,71 @@ function loadDefaultPreferences() {
     done
 }
 
+# One PlistBuddy call per key: PlistBuddy prints "File Doesn't Exist, Will Create: <path>"
+# on stdout when the plist vanishes, so never store output from a failed read.
+# Returns 0 = found (value in preferencePlistReadValue), 1 = key absent, 2 = plist missing or unreadable.
+function readPreferencePlistValue() {
+    local plistPath="${1}"
+    local plistKey="${2}"
+    local readOutput=""
+    local readStatus=0
+
+    preferencePlistReadValue=""
+
+    readOutput=$(/usr/libexec/PlistBuddy -c "Print :${plistKey}" "${plistPath}" 2>/dev/null)
+    readStatus=$?
+
+    if (( readStatus == 0 )); then
+        preferencePlistReadValue="${readOutput}"
+        return 0
+    fi
+
+    if [[ ! -f "${plistPath}" || "${readOutput}" == "File Doesn't Exist"* || "${readOutput}" == "Error Reading File"* ]]; then
+        preferencePlistReadDisturbed="true"
+        return 2
+    fi
+
+    return 1
+}
+
+function preferencePlistFingerprint() {
+    [[ -f "${1}" ]] || return 0
+    stat -f '%i:%m:%z' "${1}" 2>/dev/null
+}
+
+# Ready = plist exists, passes plutil -lint, and fingerprint is stable across two checks 1 second apart
+function waitForPreferencePlistStable() {
+    local plistPath="${1}"
+    local deadlineSeconds="${2}"
+    local previousFingerprint=""
+    local currentFingerprint=""
+
+    while (( SECONDS < deadlineSeconds )); do
+        currentFingerprint="$(preferencePlistFingerprint "${plistPath}")"
+        if [[ -n "${currentFingerprint}" && "${currentFingerprint}" == "${previousFingerprint}" ]] && /usr/bin/plutil -lint "${plistPath}" >/dev/null 2>&1; then
+            return 0
+        fi
+        previousFingerprint="${currentFingerprint}"
+        sleep 1
+    done
+
+    return 1
+}
+
+function resetPreferenceLoadState() {
+    local dynamicVariable=""
+
+    for dynamicVariable in "${dynamicLocalizedPreferenceVariables[@]}"; do
+        unset "${dynamicVariable}"
+    done
+
+    dynamicLocalizedPreferenceVariables=()
+    preferenceExplicitlySet=()
+    dateFormatDeadlineHumanReadableLocalized=()
+    preferencePlistReadValue=""
+    preferencePlistReadDisturbed="false"
+}
+
 function isKnownPreferencePlistKey() {
     internalPreferenceKeyForPlistKey "${1}" >/dev/null 2>&1
 }
@@ -2076,7 +2223,9 @@ function loadDynamicLocalizedPreferenceOverridesFromPlist() {
         fi
 
         if [[ "${internalBase}" == "dateFormatDeadlineHumanReadable" ]]; then
-            dateFormatDeadlineHumanReadableLocalized[${languageCode}]=$(/usr/libexec/PlistBuddy -c "Print :${rawKey}" "${plistPath}" 2>/dev/null)
+            if readPreferencePlistValue "${plistPath}" "${rawKey}"; then
+                dateFormatDeadlineHumanReadableLocalized[${languageCode}]="${preferencePlistReadValue}"
+            fi
             continue
         fi
 
@@ -2087,17 +2236,17 @@ function loadDynamicLocalizedPreferenceOverridesFromPlist() {
             continue
         fi
 
-        dynamicValue=$(/usr/libexec/PlistBuddy -c "Print :${rawKey}" "${plistPath}" 2>/dev/null)
+        readPreferencePlistValue "${plistPath}" "${rawKey}" || continue
+        dynamicValue="${preferencePlistReadValue}"
 
         printf -v "${internalKey}" '%s' "${dynamicValue}"
         preferenceExplicitlySet["${internalKey}"]="true"
+        dynamicLocalizedPreferenceVariables+=("${internalKey}")
     done
 }
 
-function loadPreferenceOverrides() {
-    preferenceExplicitlySet=()
-    dateFormatDeadlineHumanReadableLocalized=()
-    
+# Returns 1 when neither managed nor local preferences exist (defaults loaded)
+function loadPreferenceOverridesOnce() {
     # Check if managed preferences exist
     local hasManagedPrefs=false
     if [[ -f ${managedPreferencesPlist}.plist ]]; then
@@ -2116,7 +2265,7 @@ function loadPreferenceOverrides() {
         preFlight "No client-side preferences found; using script-defined defaults"
         loadDefaultPreferences
         resolveDiskSpaceWarningThreshold
-        return
+        return 1
     fi
     
     # Load all preferences using the configuration map
@@ -2130,9 +2279,9 @@ function loadPreferenceOverrides() {
         local managedValue=""
         local managedKeyExists="false"
         if [[ "${hasManagedPrefs}" == "true" ]]; then
-            if /usr/libexec/PlistBuddy -c "Print :${plistKey}" "${managedPreferencesPlist}.plist" >/dev/null 2>&1; then
+            if readPreferencePlistValue "${managedPreferencesPlist}.plist" "${plistKey}"; then
                 managedKeyExists="true"
-                managedValue=$(/usr/libexec/PlistBuddy -c "Print :${plistKey}" "${managedPreferencesPlist}.plist" 2>/dev/null)
+                managedValue="${preferencePlistReadValue}"
             fi
         fi
         
@@ -2140,9 +2289,9 @@ function loadPreferenceOverrides() {
         local localValue=""
         local localKeyExists="false"
         if [[ "${hasLocalPrefs}" == "true" ]]; then
-            if /usr/libexec/PlistBuddy -c "Print :${plistKey}" "${localPreferencesPlist}.plist" >/dev/null 2>&1; then
+            if readPreferencePlistValue "${localPreferencesPlist}.plist" "${plistKey}"; then
                 localKeyExists="true"
-                localValue=$(/usr/libexec/PlistBuddy -c "Print :${plistKey}" "${localPreferencesPlist}.plist" 2>/dev/null)
+                localValue="${preferencePlistReadValue}"
             fi
         fi
         
@@ -2175,8 +2324,55 @@ function loadPreferenceOverrides() {
     resolveDateFormatDeadlineHumanReadable
     resolveDiskSpaceWarningThreshold
 
-    preFlight "Preferences loaded"
+    return 0
+}
 
+# macOS can rewrite the managed plist at login; reload once rather than silently mix managed values and defaults
+function loadPreferenceOverrides() {
+    local managedPlist="${managedPreferencesPlist}.plist"
+    local localPlist="${localPreferencesPlist}.plist"
+    local managedFingerprintBefore=""
+    local localFingerprintBefore=""
+    local managedFingerprintAfter=""
+    local localFingerprintAfter=""
+    local preferencesFound="true"
+    local waitDeadline=0
+
+    resetPreferenceLoadState
+    managedFingerprintBefore="$(preferencePlistFingerprint "${managedPlist}")"
+    localFingerprintBefore="$(preferencePlistFingerprint "${localPlist}")"
+
+    loadPreferenceOverridesOnce || preferencesFound="false"
+
+    managedFingerprintAfter="$(preferencePlistFingerprint "${managedPlist}")"
+    localFingerprintAfter="$(preferencePlistFingerprint "${localPlist}")"
+
+    if [[ "${preferencePlistReadDisturbed}" == "true" || "${managedFingerprintBefore}" != "${managedFingerprintAfter}" || "${localFingerprintBefore}" != "${localFingerprintAfter}" ]]; then
+        warning "Preference plist changed or became unreadable during load; waiting up to 10 seconds and reloading once."
+
+        waitDeadline=$(( SECONDS + 10 ))
+        if [[ -n "${managedFingerprintBefore}" || -n "${managedFingerprintAfter}" ]]; then
+            waitForPreferencePlistStable "${managedPlist}" "${waitDeadline}"
+        fi
+        if [[ -n "${localFingerprintBefore}" || -n "${localFingerprintAfter}" ]]; then
+            waitForPreferencePlistStable "${localPlist}" "${waitDeadline}"
+        fi
+
+        resetPreferenceLoadState
+        loadDefaultPreferences
+        preferencesFound="true"
+        loadPreferenceOverridesOnce || preferencesFound="false"
+
+        if [[ "${preferencePlistReadDisturbed}" == "true" ]]; then
+            warning "Preference plist still unreadable during reload; affected keys use local preferences or script-defined defaults."
+        elif [[ -n "${managedFingerprintBefore}" && ! -f "${managedPlist}" ]]; then
+            warning "Managed preferences '${managedPlist}' missing after reload; using local preferences and script-defined defaults."
+        fi
+    fi
+
+    if [[ "${preferencesFound}" == "true" ]]; then
+        preFlight "Preferences loaded"
+    fi
 }
 
 function resolveDateFormatDeadlineHumanReadable() {
@@ -3850,6 +4046,9 @@ function resolveDDMEnforcementFromInstallLog() {
     local currentPriority=0
     local candidateEpoch=""
     local latestEpoch=0
+    local uncorroboratedKey=""
+    local uncorroboratedVersion=""
+    local allUncorroboratedMet=""
 
     local -a candidateSourceTypes=()
     local -a candidateFirstTimestamps=()
@@ -3939,7 +4138,24 @@ function resolveDDMEnforcementFromInstallLog() {
     done
 
     if (( ${#ddmUncorroboratedCandidates[@]} > 0 )); then
-        warning "Ignoring ${#ddmUncorroboratedCandidates[@]} install.log DDM declaration(s) absent from softwareupdate DDM state; latest: ${ddmResolverUncorroboratedSummary}"
+        # Leftover declarations the installed macOS already meets are expected; keep them out of [WARNING]
+        allUncorroboratedMet="NO"
+        if isValidDDMVersionString "${installedmacOSVersion}"; then
+            allUncorroboratedMet="YES"
+            for uncorroboratedKey in "${(@k)ddmUncorroboratedCandidates}"; do
+                uncorroboratedVersion="${${(@s:|:)uncorroboratedKey}[2]}"
+                if ! isValidDDMVersionString "${uncorroboratedVersion}" || ! is-at-least "${uncorroboratedVersion}" "${installedmacOSVersion}"; then
+                    allUncorroboratedMet="NO"
+                    break
+                fi
+            done
+        fi
+
+        if [[ "${allUncorroboratedMet}" == "YES" ]]; then
+            notice "Ignoring ${#ddmUncorroboratedCandidates[@]} install.log DDM declaration(s) absent from softwareupdate DDM state; macOS ${installedmacOSVersion} already meets them; latest: ${ddmResolverUncorroboratedSummary}"
+        else
+            warning "Ignoring ${#ddmUncorroboratedCandidates[@]} install.log DDM declaration(s) absent from softwareupdate DDM state; latest: ${ddmResolverUncorroboratedSummary}"
+        fi
     fi
 
     if [[ ${#candidateSourceTypes[@]} -eq 0 ]]; then
@@ -4265,7 +4481,52 @@ installedOSvsDDMenforcedOS() {
     case "${normalDDMResolverStatus}" in
         resolved)
             if [[ -e "${dorFallbackDeclarationPlistPath}" || -L "${dorFallbackDeclarationPlistPath}" ]]; then
-                notice "DDM-enforced update found in install.log takes precedence over configured DDM Emergency Fallback."
+                # Confirmed DDM still wins; flag fallback data that would mislead if DDM resolution later fails
+                local fallbackDeclarationEpoch=""
+                local declaredDeadlineEpoch=""
+                if ! readFallbackDeclaration; then
+                    warning "DDM Emergency Fallback would be ignored if needed: ${fallbackDeclarationReason}"
+                else
+                    fallbackDeclarationEpoch="$(epochFromISO8601Timestamp "${fallbackDeclarationDeadline}")"
+                    declaredDeadlineEpoch="$(epochFromISO8601Timestamp "${ddmEnforcedInstallDate}")"
+                    local staleFallbackDetails=()
+                    if ! { is-at-least "${fallbackDeclarationVersion}" "${ddmVersionString}" && is-at-least "${ddmVersionString}" "${fallbackDeclarationVersion}"; }; then
+                        staleFallbackDetails+=( "version differs" )
+                    fi
+                    if [[ -n "${declaredDeadlineEpoch}" && -z "${fallbackDeclarationEpoch}" ]]; then
+                        staleFallbackDetails+=( "deadline differs" )
+                    elif [[ -n "${declaredDeadlineEpoch}" && "${fallbackDeclarationEpoch}" != "${declaredDeadlineEpoch}" ]]; then
+                        # Spell out the gap; a lone trailing 'Z' is easy to miss when both timestamps print alike
+                        local deadlineGapSeconds=$(( fallbackDeclarationEpoch - declaredDeadlineEpoch ))
+                        local deadlineGapDirection="later"
+                        (( deadlineGapSeconds < 0 )) && { deadlineGapDirection="earlier"; deadlineGapSeconds=$(( -deadlineGapSeconds )); }
+                        local deadlineGapDays=$(( deadlineGapSeconds / 86400 ))
+                        local deadlineGapHours=$(( deadlineGapSeconds % 86400 / 3600 ))
+                        local deadlineGapMinutes=$(( deadlineGapSeconds % 3600 / 60 ))
+                        local deadlineGap=""
+                        (( deadlineGapDays > 0 )) && deadlineGap+="${deadlineGapDays}d "
+                        (( deadlineGapHours > 0 )) && deadlineGap+="${deadlineGapHours}h "
+                        (( deadlineGapMinutes > 0 )) && deadlineGap+="${deadlineGapMinutes}m "
+                        deadlineGap="${deadlineGap% }"
+                        [[ -z "${deadlineGap}" ]] && deadlineGap="${deadlineGapSeconds}s"
+                        local deadlineGapDetail="deadline differs by ${deadlineGap}, fallback ${deadlineGapDirection}"
+                        if [[ "${fallbackDeclarationDeadline}" =~ '(Z|[+-][0-9]{2}:?[0-9]{2})$' ]] \
+                            && ! [[ "${ddmEnforcedInstallDate}" =~ '(Z|[+-][0-9]{2}:?[0-9]{2})$' ]]; then
+                            if [[ "${fallbackDeclarationDeadline}" == *Z ]]; then
+                                deadlineGapDetail+=": UTC 'Z' vs device-local"
+                            else
+                                deadlineGapDetail+=": fixed offset vs device-local"
+                            fi
+                        fi
+                        staleFallbackDetails+=( "${deadlineGapDetail}" )
+                    fi
+                    if (( ${#staleFallbackDetails} > 0 )); then
+                        warning "DDM Emergency Fallback is stale: macOS ${fallbackDeclarationVersion} by ${fallbackDeclarationDeadline} vs DDM-enforced macOS ${ddmVersionString} by ${ddmEnforcedInstallDate} (${(j:; :)staleFallbackDetails}); the DDM declaration takes precedence, but this fallback would be used if DDM resolution later fails."
+                        notice "Next step: update Parameters 5 and 6 to match the DDM declaration (a Parameter 6 without a timezone is each Mac's local time, like EnforcedInstallDate), or leave both blank to remove the fallback."
+                    else
+                        notice "DDM-enforced update found in install.log takes precedence over configured DDM Emergency Fallback."
+                    fi
+                fi
             fi
             ;;
         missing|conflict|noMatch|invalidVersion)
@@ -4336,7 +4597,7 @@ installedOSvsDDMenforcedOS() {
     ddmVersionStringDeadline="${ddmEnforcedInstallDate%%T*}"
     deadlineEpoch=$(epochFromISO8601Timestamp "${ddmEnforcedInstallDate}")
     if [[ -z "${deadlineEpoch}" ]] || ! [[ "${deadlineEpoch}" =~ ^[0-9]+$ ]]; then
-        fatal "Unable to parse $(requirementLogLabel) deadline: ${ddmEnforcedInstallDate}"
+        fatal "Unable to parse $(requirementLogLabel) deadline: ${ddmEnforcedInstallDate} (not a valid calendar date and time)"
     fi
     ddmEnforcedInstallDateEpoch="${deadlineEpoch}"
     ddmVersionStringDeadlineHumanReadable=$( formatDeadlineFromISO8601 "${ddmEnforcedInstallDate}" "${dateFormatDeadlineHumanReadable}" )
@@ -5741,17 +6002,17 @@ reconcileUpdateTonightSuppressionState
 if [[ "${versionComparisonResult}" == "Update Required" ]]; then
 
     # -------------------------------------------------------------------------
-    # Post-boot re-evaluation: reschedule only, unless a reminder is due now
+    # Post-boot or declaration-change re-evaluation: reschedule only, unless a reminder is due now
     # -------------------------------------------------------------------------
 
-    if [[ "${postBootReevaluationRun}" == "YES" ]]; then
+    if [[ "${reevaluationRun}" == "YES" ]]; then
         if isPastDeadlineForceMode || isAggressiveModeActive || isPreDeadlineThresholdReminderMode; then
-            notice "Post-boot re-evaluation: reminder due now; continuing normal reminder flow."
-        elif setNextReminderScheduleForPostBootReevaluation; then
-            logNoReminder "post-boot re-evaluation found no reminder due" "None; the next reminder appears at the scheduled time."
+            notice "${reevaluationLabel} re-evaluation: reminder due now; continuing normal reminder flow."
+        elif setNextReminderScheduleForReevaluation; then
+            logNoReminder "${(L)reevaluationLabel} re-evaluation found no reminder due" "None; the next reminder appears at the scheduled time."
             quitScript "0"
         else
-            notice "Post-boot re-evaluation: stored schedule is now due; continuing normal reminder flow."
+            notice "${reevaluationLabel} re-evaluation: stored schedule is now due; continuing normal reminder flow."
         fi
     fi
 
@@ -5794,19 +6055,40 @@ if [[ "${versionComparisonResult}" == "Update Required" ]]; then
         notice "Pre-deadline threshold reminder active; bypassing day-window and periodic reminder suppression."
     elif (( ddmVersionStringDaysRemaining > daysBeforeDeadlineDisplayReminder )); then
         # Outside the deadline window; check if we should display initial/periodic reminder
-        
-        if [[ -z "${lastInteraction}" ]]; then
-            # No interaction history; display the initial reminder dialog
-            notice "No reminder interaction history found; displaying initial reminder dialog"
+
+        # Scope this check to the current DDM declaration; quiet-period suppression keeps using lastInteraction
+        lastDeclarationInteraction="${lastInteraction}"
+        lastDeclarationInteractionIgnored="NO"
+        lastDeclarationChangeDetected="$(readReminderStateKey "LastDeclarationChangeDetected")"
+        if [[ -n "${lastDeclarationChangeDetected}" ]]; then
+            lastDeclarationChangeEpoch="$(epochFromScheduleTimestamp "${lastDeclarationChangeDetected}")"
+            if [[ ! "${lastDeclarationChangeEpoch}" =~ ^[0-9]+$ ]]; then
+                warning "Invalid LastDeclarationChangeDetected '${lastDeclarationChangeDetected}'; using all reminder interaction history."
+            elif (( lastDeclarationChangeEpoch > $(date +%s) )); then
+                # A future change time would ignore every interaction and show an initial reminder at each baseline slot
+                warning "LastDeclarationChangeDetected '${lastDeclarationChangeDetected}' is in the future; using all reminder interaction history."
+            elif [[ -n "${lastDeclarationInteraction}" ]]; then
+                lastDeclarationInteractionEpoch=$( date -j -f "%Y-%m-%d %H:%M:%S" "${lastDeclarationInteraction}" +"%s" 2>/dev/null )
+                if [[ "${lastDeclarationInteractionEpoch}" =~ ^[0-9]+$ ]] && (( lastDeclarationInteractionEpoch < lastDeclarationChangeEpoch )); then
+                    notice "Ignoring reminder interaction from ${lastDeclarationInteraction}, before the current DDM declaration was detected (${lastDeclarationChangeDetected}); displaying initial reminder dialog"
+                    lastDeclarationInteraction=""
+                    lastDeclarationInteractionIgnored="YES"
+                fi
+            fi
+        fi
+
+        if [[ -z "${lastDeclarationInteraction}" ]]; then
+            # No interaction history for the current declaration; display the initial reminder dialog
+            [[ "${lastDeclarationInteractionIgnored}" == "YES" ]] || notice "No reminder interaction history found; displaying initial reminder dialog"
         elif (( periodicReminderDays <= 0 )); then
             setNextReminderScheduleForPendingThresholdOrBaseline "Deadline outside display window and periodic reminders disabled"
             logNoReminder "deadline is ${ddmVersionStringDaysRemaining} days away, beyond DaysBeforeDeadlineDisplayReminder (${daysBeforeDeadlineDisplayReminder}), and OutsideDisplayWindowPeriodicReminderDays is 0" "None; reminders start ${daysBeforeDeadlineDisplayReminder} days before the deadline."
             quitScript "0"
         else
             # Validate the extracted timestamp matches expected format
-            if [[ "${lastInteraction}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then
+            if [[ "${lastDeclarationInteraction}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then
                 nowEpoch=$(date +%s)
-                lastEpoch=$( date -j -f "%Y-%m-%d %H:%M:%S" "${lastInteraction}" +"%s" 2>/dev/null )
+                lastEpoch=$( date -j -f "%Y-%m-%d %H:%M:%S" "${lastDeclarationInteraction}" +"%s" 2>/dev/null )
                 if [[ -n "${lastEpoch}" ]]; then
                     delta=$(( nowEpoch - lastEpoch ))
                     if (( delta >= periodicReminderSeconds )); then

@@ -77,10 +77,10 @@ Scheduler rules:
 **Timeline**: More than 60 days before deadline (configurable)
 
 **Behavior**:
-- ❌ No regular reminders displayed
+- ❌ No regular reminders displayed (one initial reminder if the client log has no recorded interaction, or, starting with `5.4.0`, none since `LastDeclarationChangeDetected`, the time the starter saw the active DDM declarations change)
 - Mac operates normally
 - DDM enforcement date exists but deadline is far away
-- ℹ️ A periodic reminder can still appear every 28 days if no recent interaction is found
+- ℹ️ A periodic reminder can still appear every `OutsideDisplayWindowPeriodicReminderDays` (default: `28`) days after the last interaction
 
 **Rationale**: Avoid regular reminders when the deadline is distant while retaining the configured long-range periodic check.
 
@@ -275,7 +275,7 @@ Here, `26.6` is the target `VersionString`, `(null)` means Apple did not supply 
 - If restart mode is eligible by days but uptime is below `PastDeadlineRestartMinimumUptimeMinutes`, restart mode is temporarily suppressed and update-focused flow continues
 - Aggressive `Open Software Update` / dismissal / close / keyboard quit / timer interactions schedule an exact `NextScheduledReminder` at `now + AggressiveModeFrequencyMinutes * 60` when launched by `dor-starter.zsh`
 - Runtime re-checks aggressive mode when the dialog returns. A reminder shown before the aggressive-mode start and answered after it (including a pre-deadline threshold reminder) uses the aggressive cadence from that answer, not the next baseline slot or quiet period, unless the support kill switch exists
-- A reboot does not clear a future `NextScheduledReminder`. Once per boot, the first heartbeat that finds a console user launches `dor.zsh` to re-evaluate the deadline, because macOS may re-pad a past-due deadline at login (`setPastDuePaddedEnforcementDate … usersLoggedIn=1`). That run moves `NextScheduledReminder` earlier for a pending threshold or aggressive-mode start, never later, and shows a reminder only when a threshold, aggressive mode, or Force mode is due
+- A reboot does not clear a future `NextScheduledReminder`. Once per boot, the first heartbeat that finds a console user launches `dor.zsh` to re-evaluate the deadline, because macOS may re-pad a past-due deadline at login (`setPastDuePaddedEnforcementDate … usersLoggedIn=1`). While an update is still required, that run moves `NextScheduledReminder` earlier for a pending threshold or aggressive-mode start, never later, and shows a reminder only when a threshold, aggressive mode, or Force mode is due. When the Mac is already compliant, or the reminder is suppressed, the run takes its normal outcome, such as the next baseline slot
 - The support kill switch logs a notice and falls back to normal non-aggressive cadence
 - Force mode bypasses quiet-period suppression and meeting-delay checks
 
@@ -314,7 +314,7 @@ Here, `26.6` is the target `VersionString`, `(null)` means Apple did not supply 
 
 | Window / Condition | Primary UX | Button 2 | Meeting Deferral | Trigger Behavior |
 |--------------------|------------|----------|------------------|------------------|
-| `> DaysBeforeDeadlineDisplayReminder` (default: `>60`) | No regular dialog (periodic reminder still possible via `OutsideDisplayWindowPeriodicReminderDays`) | N/A when no dialog | N/A when no dialog | Heartbeat daemon + `dor-starter` due check |
+| `> DaysBeforeDeadlineDisplayReminder` (default: `>60`) | No regular dialog (initial reminder if no recorded interaction since the current DDM declaration was detected; then periodic via `OutsideDisplayWindowPeriodicReminderDays`) | N/A when no dialog | N/A when no dialog | Heartbeat daemon + `dor-starter` due check |
 | `60` to `45` days before deadline (default) | Standard reminder | ✅ Enabled | ✅ Yes (if ≥36h to deadline) | Heartbeat daemon + `dor-starter` due check |
 | `44` to `22` days before deadline (default) | Blurscreen reminder | ✅ Enabled | ✅ Yes (if ≥36h to deadline) | Heartbeat daemon + `dor-starter` due check |
 | `21` to `2` days before deadline (default) | Urgent reminder | ❌ Disabled/hidden | ✅ Yes (if ≥36h to deadline) | Heartbeat daemon + `dor-starter` due check |

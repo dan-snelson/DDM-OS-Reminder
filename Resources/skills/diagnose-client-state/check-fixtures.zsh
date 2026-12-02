@@ -169,7 +169,8 @@ requireText "unredacted install.log computer name" "SecretHost softwareupdated" 
 requireText "unredacted dialog line" "Display Reminder Dialog to zzuniqueuser" "${unredacted}"
 requireText "unredacted computer name row" "| Computer name | SecretHost (install.log) |" "${unredacted}"
 requireText "unredacted serial number row" "| Serial number | ZZSERIAL123 (client log) |" "${unredacted}"
-requireText "unredacted report filename" "-SecretHost-unredacted-" "${unredacted}"
+requireText "unredacted report filename serial" "-ZZSERIAL123-unredacted-" "${unredacted}"
+rejectText "unredacted report filename computer name" "-SecretHost-unredacted-" "${unredacted}"
 requireText "unredacted section 9" "This report is not redacted (\`--no-redaction\`)" "${unredacted}"
 requireText "unredacted without --rdnn writes nothing" "- Read-only: no files were written" "${unredacted}"
 requireExitStatus "unredacted without --rdnn" 0 \
@@ -191,6 +192,28 @@ unsaved="$(runHelper \
     --no-redaction 2>/dev/null)"
 requireSkeletonHeadings "unsaved" "${unsaved}"
 requireText "unsaved writes nothing" "- Read-only: no files were written" "${unsaved}"
+
+grep -v 'Serial Number:' "${workDirectory}/runtime.log" > "${workDirectory}/runtime-no-serial.log"
+unredactedNoSerial="$(runHelper \
+    --client-log "${workDirectory}/runtime-no-serial.log" \
+    --install-log "${workDirectory}/offsets.log" \
+    --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+    --no-redaction 2>/dev/null)"
+requireText "unredacted no-serial serial row" "| Serial number | not logged |" "${unredactedNoSerial}"
+requireText "unredacted no-serial report filename" "-SecretHost-unredacted-" "${unredactedNoSerial}"
+
+cat > "${workDirectory}/no-identity.log" <<'EOF'
+dor  (5.0.0): 2026-10-15 12:22:02 - [PRE-FLIGHT]      Initiating …
+dor  (5.0.0): 2026-10-15 12:25:56 - [QUIT]            Completed us.snelson.dor LaunchDaemon
+EOF
+: > "${workDirectory}/no-host-install.log"
+unredactedNoIdentity="$(runHelper \
+    --client-log "${workDirectory}/no-identity.log" \
+    --install-log "${workDirectory}/no-host-install.log" \
+    --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+    --no-redaction 2>/dev/null)"
+requireText "unredacted no-identity computer name row" "| Computer name | not logged |" "${unredactedNoIdentity}"
+requireText "unredacted no-identity report filename" 'Suggested report filename: `ddm-os-reminder-rdnn-undetected-unredacted-' "${unredactedNoIdentity}"
 
 cat > "${workDirectory}/plain-language.log" <<'EOF'
 dorm (5.2.0): 2026-10-16 10:31:05 - [PRE-FLIGHT]      Initiating …
@@ -338,6 +361,8 @@ rejectText "deploy-only host" "SecretHost" "${deployOnly}"
 /usr/bin/plutil -insert NextScheduledReminder -string "FALSE" "${workDirectory}/state.plist"
 /usr/bin/plutil -insert PreDeadlineThresholdDelivered -string "45" "${workDirectory}/state.plist"
 /usr/bin/plutil -insert PreDeadlineThresholdSkipped -string "30" "${workDirectory}/state.plist"
+/usr/bin/plutil -insert LastDeclarationFingerprint -string "dbdbfecc9291eac20ee2b51e8d30eb81" "${workDirectory}/state.plist"
+/usr/bin/plutil -insert LastDeclarationChangeDetected -string "2026-10-12:10:05:00" "${workDirectory}/state.plist"
 stateSheet="$(runHelper \
     --client-log "${fixtureRoot}/missing/client.log" \
     --install-log "${fixtureRoot}/missing/install.log" \
@@ -346,10 +371,61 @@ stateSheet="$(runHelper \
 requireText "state false" "NextScheduledReminder: FALSE" "${stateSheet}"
 requireText "threshold delivered" "PreDeadlineThresholdDelivered: 45" "${stateSheet}"
 requireText "threshold skipped" "PreDeadlineThresholdSkipped: 30" "${stateSheet}"
+requireText "declaration fingerprint" "LastDeclarationFingerprint: dbdbfecc9291eac20ee2b51e8d30eb81" "${stateSheet}"
+requireText "declaration change time" "LastDeclarationChangeDetected: 2026-10-12:10:05:00" "${stateSheet}"
+requireText "starter change-time rule" "DDM declaration change recorded at" "${stateSheet}"
+requireText "starter declaration-change rule" "DDM declaration change detected; re-evaluating deadline" "${stateSheet}"
 requireText "starter rule" "Starter exits quietly" "${stateSheet}"
 requireText "skeleton state supplied" '| `dor-state.plist` | supplied | `NextScheduledReminder`: FALSE |' "${stateSheet}"
 requireText "cause state value" '- `NextScheduledReminder`: `FALSE`' "${stateSheet}"
 requireText "cause schedule line" '- Scheduling: `Scheduled next daemon reminder for 2026-10-12:16:00:00 (baseline).`' "${offsetAndDeploy}"
+
+# Return Code at 10:00:00 predates the 10:05:00 change time; a 09:00:00 change time keeps it
+declarationChangeSheet="$(runHelper \
+    --client-log "${workDirectory}/runtime.log" \
+    --install-log "${workDirectory}/offsets.log" \
+    --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+    --state-plist "${workDirectory}/state.plist")"
+requireText "interaction before declaration change" "Last Return Code (2026-10-12 10:00:00) is before LastDeclarationChangeDetected (2026-10-12:10:05:00)." "${declarationChangeSheet}"
+/usr/bin/plutil -replace LastDeclarationChangeDetected -string "2026-10-12:09:00:00" "${workDirectory}/state.plist"
+declarationChangeSheet="$(runHelper \
+    --client-log "${workDirectory}/runtime.log" \
+    --install-log "${workDirectory}/offsets.log" \
+    --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+    --state-plist "${workDirectory}/state.plist")"
+rejectText "interaction after declaration change" "is before LastDeclarationChangeDetected" "${declarationChangeSheet}"
+
+# A future change time: runtime uses all interaction history, so the note must not claim the Return Code is ignored
+/usr/bin/plutil -replace LastDeclarationChangeDetected -string "$(date -v+1d '+%Y-%m-%d:%H:%M:%S')" "${workDirectory}/state.plist"
+declarationChangeSheet="$(runHelper \
+    --client-log "${workDirectory}/runtime.log" \
+    --install-log "${workDirectory}/offsets.log" \
+    --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+    --state-plist "${workDirectory}/state.plist")"
+rejectText "future declaration change" "is before LastDeclarationChangeDetected" "${declarationChangeSheet}"
+requireText "future declaration change note" "is in the future. 5.4.0 and later then use all reminder interaction history" "${declarationChangeSheet}"
+
+# rememberRedactedToken skips one-character and numeric-only names; both console-user fields are redacted by position
+for shortUser in a 501; do
+    { cat "${workDirectory}/runtime.log"; print -r -- "dor (5.4.0): 2026-10-12 11:00:01 - [NOTICE]          Console user '${shortUser}' detected after boot; deferring post-boot re-evaluation one heartbeat so login can settle."; } > "${workDirectory}/short-user.log"
+    /usr/bin/plutil -create xml1 "${workDirectory}/short-user-state.plist"
+    /usr/bin/plutil -insert PostBootConsoleUserSeen -string "1760280000:${shortUser}" "${workDirectory}/short-user-state.plist"
+    shortUserSheet="$(runHelper \
+        --client-log "${workDirectory}/short-user.log" \
+        --install-log "${workDirectory}/offsets.log" \
+        --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+        --state-plist "${workDirectory}/short-user-state.plist")"
+    requireText "short user state redacted (${shortUser})" "PostBootConsoleUserSeen: 1760280000:<redacted>" "${shortUserSheet}"
+    rejectText "short user state visible (${shortUser})" "1760280000:${shortUser}" "${shortUserSheet}"
+    rejectText "short user notice visible (${shortUser})" "Console user '${shortUser}' detected" "${shortUserSheet}"
+    shortUserSheet="$(runHelper \
+        --client-log "${workDirectory}/short-user.log" \
+        --install-log "${workDirectory}/offsets.log" \
+        --plist "${fixtureRoot}/compliant/managed.dorm.plist" \
+        --state-plist "${workDirectory}/short-user-state.plist" \
+        --no-redaction 2>/dev/null)"
+    requireText "short user unredacted (${shortUser})" "PostBootConsoleUserSeen: 1760280000:${shortUser}" "${shortUserSheet}"
+done
 
 # --rdnn reads live paths; this RDNN must never be deployed, so inferred inputs stay "not present on this Mac"
 fixtureRdnn="com.example.diagnosefixture"
@@ -399,12 +475,28 @@ fallbackGood="$(runHelper \
 requireText "fallback accept" "Runtime fallback gate: would accept" "${fallbackGood}"
 
 /usr/bin/plutil -replace EnforcedInstallDate -string "2026-10-20T09:00:00" "${workDirectory}/fallback-good.plist"
+fallbackLocal="$(runHelper \
+    --client-log "${fixtureRoot}/missing/client.log" \
+    --install-log "${fixtureRoot}/missing/install.log" \
+    --plist "${fixtureRoot}/missing/managed.dorm.plist" \
+    --fallback-plist "${workDirectory}/fallback-good.plist")"
+requireText "fallback accept device-local" "Runtime fallback gate: would accept" "${fallbackLocal}"
+
+/usr/bin/plutil -replace EnforcedInstallDate -string "2026-02-30T09:00:00Z" "${workDirectory}/fallback-good.plist"
 fallbackBad="$(runHelper \
     --client-log "${fixtureRoot}/missing/client.log" \
     --install-log "${fixtureRoot}/missing/install.log" \
     --plist "${fixtureRoot}/missing/managed.dorm.plist" \
     --fallback-plist "${workDirectory}/fallback-good.plist")"
-requireText "fallback reject" "would reject: deadline is invalid or timezone-free" "${fallbackBad}"
+requireText "fallback reject" "would reject: deadline is invalid" "${fallbackBad}"
+
+/usr/bin/plutil -replace EnforcedInstallDate -string "2026-02-30T09:00:00" "${workDirectory}/fallback-good.plist"
+fallbackBadLocal="$(runHelper \
+    --client-log "${fixtureRoot}/missing/client.log" \
+    --install-log "${fixtureRoot}/missing/install.log" \
+    --plist "${fixtureRoot}/missing/managed.dorm.plist" \
+    --fallback-plist "${workDirectory}/fallback-good.plist")"
+requireText "fallback reject device-local" "would reject: deadline is invalid" "${fallbackBadLocal}"
 
 writePlist "${workDirectory}/managed-empty-bool.plist" '    <key>DisableButton2InsteadOfHide</key>
     <string></string>'
@@ -483,5 +575,22 @@ requireText "post-boot runtime line" "Post-boot re-evaluation: reminder due now"
 requireText "runtime DarkWake line" "the Mac is in a Maintenance DarkWake" "${postBoot}"
 requireText "starter DarkWake line" "DarkWake detected (system capabilities: CPU Network Disk)" "${postBoot}"
 requireText "post-boot script name" "| Log script name | dorm |" "${postBoot}"
+
+cat > "${workDirectory}/declaration-change.log" <<'EOF'
+dorm (5.4.0): 2026-11-24 12:00:05 - [PRE-FLIGHT]      Initiating …
+dorm (5.4.0): 2026-11-24 12:00:06 - [QUIT]            Exiting …
+dor (5.4.0): 2026-11-24 13:30:00 - [NOTICE]          DDM declaration change detected; re-evaluating deadline (NextScheduledReminder: 2026-11-24:16:00:00).
+dorm (5.4.0): 2026-11-24 13:30:01 - [PRE-FLIGHT]      Initiating …
+dorm (5.4.0): 2026-11-24 13:30:02 - [NOTICE]          Scheduled next daemon reminder for 2026-11-24:14:15:00 (Declaration-change re-evaluation: 45-minute pre-deadline threshold).
+dorm (5.4.0): 2026-11-24 13:30:02 - [QUIT]            No reminder shown: declaration-change re-evaluation found no reminder due
+dorm (5.4.0): 2026-11-24 13:30:02 - [QUIT]            Exiting …
+EOF
+declarationChange="$(runHelper \
+    --client-log "${workDirectory}/declaration-change.log" \
+    --install-log "${fixtureRoot}/missing/install.log" \
+    --plist "${fixtureRoot}/compliant/managed.dorm.plist")"
+requireText "declaration-change starter line" "DDM declaration change detected; re-evaluating deadline" "${declarationChange}"
+requireText "declaration-change runtime line" "declaration-change re-evaluation found no reminder due" "${declarationChange}"
+requireText "declaration-change script name" "| Log script name | dorm |" "${declarationChange}"
 
 echo "diagnose fixture checks passed"

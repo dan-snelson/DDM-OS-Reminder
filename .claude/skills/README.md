@@ -1,4 +1,4 @@
-# Claude Code Skills (DDM OS Reminder 5.2.0)
+# Claude Code Skills (DDM OS Reminder 5.4.0)
 
 Project skills for Claude Code, discovered under `.claude/skills/`.
 
@@ -11,6 +11,6 @@ Each entry here is a symlink to the canonical skill in [`Resources/skills/`](../
 
 Invoke with `/diagnose-client-state` or `/pre-release-review`.
 
-The same skills are mirrored in [`.agents/skills/`](../../.agents/skills/) and [`.codex/skills/`](../../.codex/skills/).
+The same skills are mirrored in [`.agents/skills/`](../../.agents/skills/), [`.codex/skills/`](../../.codex/skills/), and [`.github/skills/`](../../.github/skills/) (symlinks only, no README).
 
 See [`AGENTS.md`](../../AGENTS.md) for repo rules.

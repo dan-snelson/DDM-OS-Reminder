@@ -30,7 +30,7 @@
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 # Script Version
-scriptVersion="5.3.0"
+scriptVersion="5.4.0"
 
 # Client-side Log
 scriptLog="/var/log/org.churchofjesuschrist.log"
@@ -56,7 +56,7 @@ resetConfiguration="${4:-"All"}"
 # Parameter 5: Fallback Required macOS Version (i.e., 26.6)
 fallbackVersionString="${5:-}"
 
-# Parameter 6: Fallback Enforcement Deadline (i.e., 2026-08-04T22:00:00Z)
+# Parameter 6: Fallback Enforcement Deadline (i.e., 2026-08-04T18:00:00 in each Mac's local time, like DDM's EnforcedInstallDate; 2026-08-04T22:00:00Z is UTC)
 fallbackEnforcedInstallDate="${6:-}"
 
 
@@ -294,7 +294,7 @@ function isValidCivilDate() {
 
 function isValidFallbackEnforcementDate() {
     local value="${1}"
-    local timestampRegex='^(([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2}))(Z|[+-]([0-9]{2}):([0-9]{2}))$'
+    local timestampRegex='^(([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2}))(Z|[+-]([0-9]{2}):([0-9]{2}))?$'
     local year=0
     local month=0
     local day=0
@@ -327,6 +327,23 @@ function isValidFallbackEnforcementDate() {
     return 0
 }
 
+function fallbackEnforcementEpoch() {
+    local value="${1}"
+    local normalizedValue=""
+
+    # Zone-less values are device-local, matching Apple's DDM EnforcedInstallDate
+    if [[ "${value}" == *Z ]]; then
+        normalizedValue="${value%Z}+0000"
+    elif [[ "${value}" =~ '^(.*T[0-9]{2}:[0-9]{2}:[0-9]{2})([+-][0-9]{2}):([0-9]{2})$' ]]; then
+        normalizedValue="${match[1]}${match[2]}${match[3]}"
+    else
+        date -jf '%Y-%m-%dT%H:%M:%S' "${value}" '+%s' 2>/dev/null
+        return
+    fi
+
+    date -jf '%Y-%m-%dT%H:%M:%S%z' "${normalizedValue}" '+%s' 2>/dev/null
+}
+
 function removeFallbackDeclarationPlist() {
     local removalReason="${1}"
 
@@ -349,6 +366,7 @@ function writeFallbackDeclarationPlist() {
     local plistValidationOutput=""
     local plistPermissions=""
     local writeAction="Created"
+    local fallbackEpoch=""
 
     [[ -e "${dorFallbackDeclarationPlistPath}" || -L "${dorFallbackDeclarationPlistPath}" ]] && writeAction="Replaced"
 
@@ -390,6 +408,16 @@ function writeFallbackDeclarationPlist() {
 
     notice "${writeAction} DDM Emergency Fallback plist: '${dorFallbackDeclarationPlistPath}'"
     info "DDM Emergency Fallback configuration: VersionString=${fallbackVersionString}; EnforcedInstallDate=${fallbackEnforcedInstallDate}; Source=JamfProScriptParameters"
+
+    if [[ ! "${fallbackEnforcedInstallDate}" =~ '(Z|[+-][0-9]{2}:[0-9]{2})$' ]]; then
+        info "DDM Emergency Fallback deadline has no timezone; each Mac reads it in its own local time (this Mac: UTC$(date +%z))."
+    fi
+
+    fallbackEpoch="$(fallbackEnforcementEpoch "${fallbackEnforcedInstallDate}")"
+    if [[ "${fallbackEpoch}" == <-> ]] && (( fallbackEpoch <= $(date +%s) )); then
+        warning "DDM Emergency Fallback deadline '${fallbackEnforcedInstallDate}' is already in the past ($(date -r "${fallbackEpoch}" '+%Y-%m-%d %H:%M:%S %z') on this Mac); if selected, it starts in past-deadline mode."
+        notice "Next step: confirm Parameter 6. A deadline without a timezone is each Mac's local time, like DDM's EnforcedInstallDate; a trailing 'Z' means UTC."
+    fi
 }
 
 function applyFallbackDeclarationParameters() {
@@ -414,8 +442,8 @@ function applyFallbackDeclarationParameters() {
 
     if ! isValidFallbackEnforcementDate "${fallbackEnforcedInstallDate}"; then
         warning "Rejected malformed DDM Emergency Fallback deadline from Parameter 6: '${fallbackEnforcedInstallDate}'"
-        notice "Next step: set Parameter 6 to an ISO 8601 deadline with a timezone, such as '2026-11-02T17:00:00-05:00' or '2026-11-02T22:00:00Z'."
-        removeFallbackDeclarationPlist "malformed or timezone-free deadline rejected"
+        notice "Next step: set Parameter 6 to an ISO 8601 deadline, such as '2026-11-02T17:00:00' (each Mac's local time, like DDM's EnforcedInstallDate), '2026-11-02T22:00:00Z' (UTC), or '2026-11-02T17:00:00-05:00'."
+        removeFallbackDeclarationPlist "malformed deadline rejected"
         return
     fi
 
@@ -725,6 +753,7 @@ mainScriptPath="__MAIN_SCRIPT_PATH__"
 statePlistPath="__STATE_PLIST_PATH__"
 pidFilePath="__PID_FILE_PATH__"
 plistBuddyPath="/usr/libexec/PlistBuddy"
+ddmStatePersistencePlistPath="/var/db/softwareupdate/SoftwareUpdateDDMStatePersistence.plist"
 
 function updateScriptLog() {
     echo "dor (${scriptVersion}): $( date +%Y-%m-%d\ %H:%M:%S ) - ${1}" >> "${scriptLog}"
@@ -797,6 +826,7 @@ function ensureStatePlist() {
 function writeStateValue() {
     local key="${1}"
     local value="${2}"
+    local storedValue=""
 
     ensureStatePlist || return 1
 
@@ -811,14 +841,24 @@ function writeStateValue() {
             return 1
         fi
     fi
+
+    # PlistBuddy exits 0 even when it cannot save the plist (for example, a uchg flag); confirm the stored value
+    if ! storedValue="$( "${plistBuddyPath}" -c "Print :${key}" "${statePlistPath}" 2>/dev/null )" || [[ "${storedValue}" != "${value}" ]]; then
+        error "Unable to save scheduler state key '${key}' in '${statePlistPath}'."
+        return 1
+    fi
 }
 
 function readStateValue() {
     local key="${1}"
+    local stateValue=""
 
     ensureStatePlist || return 1
 
-    "${plistBuddyPath}" -c "Print :${key}" "${statePlistPath}" 2>/dev/null || true
+    # PlistBuddy prints "File Doesn't Exist, Will Create: …" on stdout when the plist vanishes; keep output only from a successful read
+    if stateValue="$( "${plistBuddyPath}" -c "Print :${key}" "${statePlistPath}" 2>/dev/null )"; then
+        print -r -- "${stateValue}"
+    fi
 }
 
 function epochFromScheduleTimestamp() {
@@ -830,10 +870,109 @@ function epochFromScheduleTimestamp() {
 }
 
 function consoleUserReady() {
-    local consoleUser=""
-
-    consoleUser="$(stat -f %Su /dev/console 2>/dev/null)"
+    # Same source as the main script's currentLoggedInUser; /dev/console ownership changes seconds earlier during login
+    consoleUser="$( echo "show State:/Users/ConsoleUser" | scutil 2>/dev/null | awk '/Name :/ { print $3; exit }' )"
     [[ -n "${consoleUser}" && "${consoleUser}" != "loginwindow" && "${consoleUser}" != "_mbsetupuser" && "${consoleUser}" != "root" ]]
+}
+
+function currentDeclarationFingerprint() {
+    local persistenceOutput=""
+    local persistenceLine=""
+    local trimmedLine=""
+    local dictionaryDepth=0
+    local insideDeclarations="NO"
+    local targetOSVersion=""
+    local targetLocalDateTime=""
+    local -a declarationSignatures=()
+
+    declarationFingerprint=""
+
+    # Same signature as the main script's loadDDMStatePersistenceSignatures: TargetOSVersion|<TargetLocalDateTime digits>
+    [[ -r "${ddmStatePersistencePlistPath}" ]] || return 1
+    persistenceOutput="$( "${plistBuddyPath}" -c "Print :SUCorePersistedStatePolicyFields" "${ddmStatePersistencePlistPath}" 2>/dev/null )" || return 1
+
+    for persistenceLine in "${(@f)persistenceOutput}"; do
+        trimmedLine="${persistenceLine#"${persistenceLine%%[![:space:]]*}"}"
+
+        case "${trimmedLine}" in
+            *"Dict {"|*"Array {")
+                dictionaryDepth=$(( dictionaryDepth + 1 ))
+                if (( dictionaryDepth == 2 )); then
+                    insideDeclarations="NO"
+                    [[ "${trimmedLine}" == "Declarations = Dict {" ]] && insideDeclarations="YES"
+                elif (( dictionaryDepth == 3 )); then
+                    targetOSVersion=""
+                    targetLocalDateTime=""
+                fi
+                ;;
+            "}")
+                if [[ "${insideDeclarations}" == "YES" ]] && (( dictionaryDepth == 3 )) && [[ -n "${targetOSVersion}" && -n "${targetLocalDateTime}" ]]; then
+                    declarationSignatures+=( "${targetOSVersion}|${targetLocalDateTime//[^0-9]/}" )
+                fi
+                (( dictionaryDepth == 2 )) && insideDeclarations="NO"
+                dictionaryDepth=$(( dictionaryDepth - 1 ))
+                ;;
+            "TargetOSVersion = "*)
+                [[ "${insideDeclarations}" == "YES" ]] && (( dictionaryDepth == 3 )) && targetOSVersion="${trimmedLine#TargetOSVersion = }"
+                ;;
+            "TargetLocalDateTime = "*)
+                [[ "${insideDeclarations}" == "YES" ]] && (( dictionaryDepth == 3 )) && targetLocalDateTime="${trimmedLine#TargetLocalDateTime = }"
+                ;;
+        esac
+    done
+
+    # Zero active declarations is a real state (hash of empty input), distinct from an unreadable plist
+    declarationFingerprint="$( md5 -q -s "${(j:;:)${(ou)declarationSignatures[@]}}" 2>/dev/null )"
+    [[ "${declarationFingerprint}" =~ ^[0-9a-f]{32}$ ]]
+}
+
+function declarationFingerprintChanged() {
+    local storedDeclarationFingerprint=""
+
+    # A missing stored fingerprint is seeded by the next launch, not treated as a change
+    [[ "${declarationFingerprintReady}" == "YES" ]] || return 1
+    storedDeclarationFingerprint="$(readStateValue "LastDeclarationFingerprint")"
+    [[ -n "${storedDeclarationFingerprint}" && "${storedDeclarationFingerprint}" != "${declarationFingerprint}" ]]
+}
+
+function declarationChangeDetected() {
+    declarationFingerprintChanged || return 1
+    consoleUserReady
+}
+
+function pidFileNamesActiveMainScript() {
+    local pidFileEpoch=""
+    local recordedPid=""
+    local processCommand=""
+
+    stalePidReason=""
+
+    # A PID file from before this boot can name an unrelated process that reused the PID
+    if [[ "${bootEpoch}" =~ ^[0-9]+$ ]]; then
+        pidFileEpoch="$(stat -f %m "${pidFilePath}" 2>/dev/null)"
+        if [[ ! "${pidFileEpoch}" =~ ^[0-9]+$ ]]; then
+            stalePidReason="modification time unreadable"
+            return 1
+        elif (( pidFileEpoch < bootEpoch )); then
+            stalePidReason="written before the current boot"
+            return 1
+        fi
+    fi
+
+    recordedPid="$(head -n 1 "${pidFilePath}" 2>/dev/null | tr -d '[:space:]')"
+    if [[ ! "${recordedPid}" =~ ^[0-9]+$ ]] || (( recordedPid <= 1 )); then
+        stalePidReason="no valid PID"
+        return 1
+    fi
+
+    processCommand="$(ps -p "${recordedPid}" -o command= 2>/dev/null || true)"
+    if [[ -z "${processCommand}" ]]; then
+        stalePidReason="PID ${recordedPid} is not running"
+        return 1
+    elif [[ "${processCommand}" != *"${mainScriptPath}"* ]]; then
+        stalePidReason="PID ${recordedPid} is not '${mainScriptPath}'"
+        return 1
+    fi
 }
 
 function systemInDarkWake() {
@@ -850,12 +989,14 @@ fi
 
 requirePlistBuddy
 
+bootEpoch="$( sysctl kern.boottime 2>/dev/null | awk -F'[ |,]' '{print $5}' )"
+
 if [[ -f "${pidFilePath}" ]]; then
-    if pgrep -F "${pidFilePath}" >/dev/null 2>&1; then
+    if pidFileNamesActiveMainScript; then
         exit 0
     fi
 
-    warning "Removing stale PID file '${pidFilePath}'."
+    warning "Removing stale PID file '${pidFilePath}' (${stalePidReason})."
     rm -f "${pidFilePath}" 2>/dev/null || true
 fi
 
@@ -871,9 +1012,14 @@ if [[ "${nextScheduledReminder:l}" == "false" ]]; then
 fi
 
 launchReason="scheduled"
-bootEpoch="$( sysctl kern.boottime 2>/dev/null | awk -F'[ |,]' '{print $5}' )"
 postBootReevaluationReady="NO"
 [[ "${bootEpoch}" =~ ^[0-9]+$ ]] && consoleUserReady && postBootReevaluationReady="YES"
+postBootConsoleUserMarker="${bootEpoch}:${consoleUser}"
+postBootConsoleUserConfirmationPending="NO"
+
+# An unreadable or unrecognized persistence plist leaves the stored fingerprint untouched
+declarationFingerprintReady="NO"
+currentDeclarationFingerprint && declarationFingerprintReady="YES"
 
 if [[ -n "${nextScheduledReminder}" ]]; then
     nextScheduledReminderEpoch="$(epochFromScheduleTimestamp "${nextScheduledReminder}")"
@@ -881,10 +1027,19 @@ if [[ -n "${nextScheduledReminder}" ]]; then
         nowEpoch="$(date +%s)"
         if (( nextScheduledReminderEpoch > nowEpoch )); then
             # macOS may re-pad a past-due deadline at login; re-evaluate once per boot after a user logs in
-            if [[ "${postBootReevaluationReady}" != "YES" || "$(readStateValue "LastBootReevaluation")" == "${bootEpoch}" ]]; then
+            if [[ "${postBootReevaluationReady}" == "YES" && "$(readStateValue "LastBootReevaluation")" != "${bootEpoch}" ]]; then
+                # Require the same console user on two heartbeats so login (and managed preferences) can settle
+                if [[ "$(readStateValue "PostBootConsoleUserSeen")" == "${postBootConsoleUserMarker}" ]]; then
+                    launchReason="postBoot"
+                else
+                    postBootConsoleUserConfirmationPending="YES"
+                fi
+            # A new or changed DDM declaration may set a deadline before the stored schedule
+            elif declarationChangeDetected; then
+                launchReason="declarationChange"
+            else
                 exit 0
             fi
-            launchReason="postBoot"
         fi
     else
         warning "Invalid NextScheduledReminder '${nextScheduledReminder}'; launching main script now."
@@ -897,9 +1052,44 @@ if systemInDarkWake; then
     exit 0
 fi
 
+if [[ "${postBootConsoleUserConfirmationPending}" == "YES" ]]; then
+    if ! writeStateValue "PostBootConsoleUserSeen" "${postBootConsoleUserMarker}"; then
+        error "Unable to update post-boot console-user state; not launching main script."
+        exit 1
+    fi
+    notice "Console user '${consoleUser}' detected after boot; deferring post-boot re-evaluation one heartbeat so login can settle."
+    exit 0
+fi
+
 if [[ "${postBootReevaluationReady}" == "YES" ]] && ! writeStateValue "LastBootReevaluation" "${bootEpoch}"; then
     error "Unable to update post-boot re-evaluation state; not launching main script."
     exit 1
+fi
+
+# Record the change time on every launch path so the main script can scope outside-window interaction history to the current declarations
+declarationFingerprintWriteReady="${declarationFingerprintReady}"
+if declarationFingerprintChanged; then
+    declarationChangeTimestamp="$(date '+%Y-%m-%d:%H:%M:%S')"
+    if ! writeStateValue "LastDeclarationChangeDetected" "${declarationChangeTimestamp}"; then
+        # Leave the stored fingerprint stale so the next heartbeat retries the change time
+        if [[ "${launchReason}" == "declarationChange" ]]; then
+            error "Unable to record DDM declaration change time; not launching main script."
+            exit 1
+        fi
+        warning "Unable to record DDM declaration change time; launching main script anyway."
+        declarationFingerprintWriteReady="NO"
+    elif [[ "${launchReason}" != "declarationChange" ]]; then
+        notice "DDM declaration change recorded at ${declarationChangeTimestamp} (LastDeclarationChangeDetected)."
+    fi
+fi
+
+# A declaration-change launch that cannot record its fingerprint would relaunch on every heartbeat
+if [[ "${declarationFingerprintWriteReady}" == "YES" ]] && ! writeStateValue "LastDeclarationFingerprint" "${declarationFingerprint}"; then
+    if [[ "${launchReason}" == "declarationChange" ]]; then
+        error "Unable to update DDM declaration fingerprint state; not launching main script."
+        exit 1
+    fi
+    warning "Unable to update DDM declaration fingerprint state; launching main script anyway."
 fi
 
 if ! writeStateValue "DaemonLastTriggered" "$(date '+%Y-%m-%d:%H:%M:%S')"; then
@@ -909,6 +1099,8 @@ fi
 
 if [[ "${launchReason}" == "postBoot" ]]; then
     notice "Starter launch after boot; re-evaluating deadline (NextScheduledReminder: ${nextScheduledReminder})."
+elif [[ "${launchReason}" == "declarationChange" ]]; then
+    notice "DDM declaration change detected; re-evaluating deadline (NextScheduledReminder: ${nextScheduledReminder})."
 else
     notice "Heartbeat launch triggered '${mainScriptPath}'."
 fi

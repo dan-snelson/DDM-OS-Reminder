@@ -64,7 +64,7 @@ Use a non-production Mac that intentionally runs an older macOS version and is i
 Confirm:
 
 - An MDM can deploy a Configuration Profile or managed preference payload and execute a root-level Zsh script.
-- Apple DDM declares a required macOS version and timezone-bearing enforcement deadline for the test Mac.
+- Apple DDM declares a required macOS version and enforcement deadline for the test Mac.
 - The Mac has an interactive user session and network access to required update and branding resources.
 - Your deployment can install or update swiftDialog `3.1.0.4994` or later at `/Library/Application Support/Dialog/Dialog.app`; runtime invokes `Contents/MacOS/dialogcli` directly and does not use `/usr/local/bin/dialog`.
 - The expected DDM state appears in `/var/log/install.log` before troubleshooting reminder behavior.
@@ -211,10 +211,11 @@ zsh Resources/monitorRemoteSession.zsh --rdnn example.org --watch 5
 At load and approximately every 60 seconds, the LaunchDaemon runs `dor-starter.zsh`.
 
 - Active matching `dor.pid`: starter exits to prevent overlap.
-- Stale PID: starter removes it and continues.
+- Stale PID (written before the current boot, not running, or not the deployed `dor.zsh`): starter logs a `[WARNING]` with the reason, removes it, and continues.
 - `NextScheduledReminder=FALSE`: starter exits quietly.
-- Future `NextScheduledReminder`: starter exits quietly, except once per boot: the first heartbeat that finds a console user records `LastBootReevaluation` and launches `dor.zsh` to re-evaluate the deadline (`Starter launch after boot; re-evaluating deadline …`).
+- Future `NextScheduledReminder`: starter exits quietly, except once per boot: the first heartbeat that finds a console user (`scutil`) records `PostBootConsoleUserSeen` and exits (`Console user '<user>' detected after boot; deferring post-boot re-evaluation …`); the next heartbeat that finds the same user records `LastBootReevaluation` and launches `dor.zsh` to re-evaluate the deadline (`Starter launch after boot; re-evaluating deadline …`). Starting with `5.4.0`, it also launches, with a console user logged in, when the active DDM declarations in `SoftwareUpdateDDMStatePersistence.plist` no longer match `LastDeclarationFingerprint` (`DDM declaration change detected; re-evaluating deadline …`).
 - Due, empty, or invalid schedule: starter records `DaemonLastTriggered` (and, with a console user, `LastBootReevaluation`) and launches `dor.zsh`.
+- Every launch records `LastDeclarationFingerprint` when the persistence plist is readable. Starting with `5.4.0`, a launch that finds a non-empty stored fingerprint different from the current one first records `LastDeclarationChangeDetected` (`DDM declaration change recorded at … (LastDeclarationChangeDetected).` on launches other than a declaration change); if that write fails, the fingerprint stays unchanged so the next heartbeat retries. `All` and `Script` redeployments clear `NextScheduledReminder` but keep both keys, so the first heartbeat after a redeployment launches and records the fingerprint; `Uninstall` removes them.
 - Maintenance DarkWake (`5.3.0` and later): when a launch would otherwise happen but `pmset -g systemstate` lists `CPU` without `Graphics`, the starter logs `DarkWake detected (system capabilities: …); deferring reminder launch to the next heartbeat.` and exits without writing state. The reminder runs on the first heartbeat after a full wake.
 
 A quiet heartbeat is not evidence of failure. Inspect `dor-state.plist` before changing the LaunchDaemon or forcing another run.
@@ -250,7 +251,8 @@ zsh Resources/monitorRemoteSession.zsh --rdnn example.org --watch 5
 Validate:
 
 - `DaemonLastTriggered` changes when the starter launches the main script.
-- A future schedule remains intact across heartbeat cycles and reboot; after reboot and login, one post-boot re-evaluation may move it earlier, never later.
+- A future schedule remains intact across heartbeat cycles and reboot; after reboot and login, while an update is still required, one post-boot re-evaluation may move it earlier, never later. A compliant or suppressed post-boot run takes its normal outcome, such as the next baseline slot.
+- A new or changed DDM declaration with a console user logged in launches one declaration-change re-evaluation on the next heartbeat; it follows the same earlier-never-later rule.
 - `Remind Me Later` starts the quiet period from interaction time.
 - A pending final-minute threshold can schedule earlier than quiet-period expiry.
 - Aggressive mode uses exact redisplay scheduling after its configured post-deadline threshold.
@@ -275,7 +277,7 @@ Work from state toward symptoms:
 2. Confirm the MDM-delivered preference file exists and contains expected types and values.
 3. Inspect `dor-state.plist` for a disabled or future schedule.
 4. Inspect `dor.pid` and matching processes before treating an overlap exit as a failure.
-5. Review recent `/var/log/install.log` declaration state and the project log's `DDM update check:`, `No reminder shown:`, and `Next step:` lines. `[WARNING] Ignoring N install.log DDM declaration(s) absent from softwareupdate DDM state` means candidates did not match `/var/db/softwareupdate/SoftwareUpdateDDMStatePersistence.plist`.
+5. Review recent `/var/log/install.log` declaration state and the project log's `DDM update check:`, `No reminder shown:`, and `Next step:` lines. `[WARNING] Ignoring N install.log DDM declaration(s) absent from softwareupdate DDM state` means candidates did not match `/var/db/softwareupdate/SoftwareUpdateDDMStatePersistence.plist`. Starting with `5.4.0`, the same line is logged at `[NOTICE]`, with `macOS <version> already meets them`, when the installed macOS meets every ignored declaration; those are leftover entries, not a failure.
 6. Confirm the installed macOS version is still below the resolved requirement.
 7. Confirm the reminder is inside a display, periodic, threshold, or aggressive window.
 8. Confirm meeting, quiet-period, or support kill-switch suppression is expected.

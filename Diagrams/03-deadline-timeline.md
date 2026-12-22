@@ -541,3 +541,6 @@ A: Create `/Library/Management/<rdnn>/dor-aggressive-kill` on the Mac. Remove th
 
 **Q: How does this interact with Apple's own notifications?**
 A: DDM OS Reminder supplements (not replaces) Apple's notifications. Apple's notification appears but is subtle. This provides prominent, configurable reminders with better visibility.
+
+**Q: Can users postpone the update from Apple's final restart countdown?**
+A: No. At the enforced deadline, macOS shows its own 1-minute restart countdown with a **Not Now** button. Clicking **Not Now** only dismisses the countdown; the Mac restarts and installs the update about 10 seconds later (observed on macOS 15 → 27 with a DDM-enforced deadline). DDM OS Reminder does not control Apple's notifications, so tell users ahead of time that **Not Now** in that countdown does not postpone the restart, and that saving their work before the deadline is the only way to avoid losing it.
